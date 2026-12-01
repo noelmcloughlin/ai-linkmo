@@ -11,6 +11,11 @@ updates:
       interval: "weekly"
     commit-message:
       prefix: "chore(actions)"
+    # One group, so one pull request carries every bump. The CodeQL
+    # actions must be at the same version, or the analyze step fails.
+    groups:
+      github-actions:
+        patterns: ["*"]
 
   # The application's own Python dependency tree (pyproject.toml + uv.lock):
   # the FastAPI/Flask services, the CLI, the ontology toolchain, and the test
