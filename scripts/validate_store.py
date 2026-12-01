@@ -13,10 +13,11 @@ finding. Then every single-valued reference to a class the store holds is looked
 collections typed exactly as the slot's range and reported when absent. That second pass
 has two gaps this script has to live with. List-valued references are not checked at all,
 so a ``hasRelatedAction`` id that points nowhere passes. And the lookup ignores the class
-hierarchy: the store keeps one collection per concrete class, so a ``Taxonomy``-ranged
-value that names a ``RiskTaxonomy`` row reads as missing. Those findings are looked up
-again here in the collections of the range's subclasses, dropped when found there, and
-counted in the summary so that nothing disappears silently.
+hierarchy: the store keeps one collection per class that has rows, so a value that names
+a row of a subclass of the range reads as missing, and a value whose range has no rows of
+its own, such as ``isDefinedByTaxonomy`` (``Taxonomy``), is not looked up at all. Findings
+of the first kind are looked up again here in the collections of the range's subclasses,
+dropped when found there, and counted in the summary so that nothing disappears silently.
 
 Per finding, ``collection`` is the collection the finding concerns: the row's own
 collection for a JSON Schema finding, the collection the reference was looked up in for a

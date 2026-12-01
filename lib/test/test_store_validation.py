@@ -4,7 +4,7 @@ The store is the loader's full build of the packaged data, which takes about sev
 Validation is then run through a config that declares only the three collections the
 planted rows involve, because linkml-store's referential pass costs one query per
 single-valued reference (about 60 ms each here) and the whole database would take four
-minutes a pass. ``Risk`` alone still means 630 lookups, so one pass serves every assertion.
+minutes a pass. ``Risk`` alone still means 640 lookups, so one pass serves every assertion.
 """
 
 from __future__ import annotations
@@ -18,8 +18,8 @@ from scripts.validate_store import REFERENTIAL, main
 
 DANGLING_RISK = {
     "id": "test-dangling-risk",
-    "name": "Risk defined by a taxonomy that does not exist",
-    "isDefinedByTaxonomy": "no-such-taxonomy",
+    "name": "Risk in a group that does not exist",
+    "isPartOf": "no-such-group",
 }
 BAD_STATUS_RISK = {
     "id": "test-bad-status-risk",
@@ -39,9 +39,8 @@ def validated(tmp_path_factory):
         database.commit()
     finally:
         database.close()
-    # A Taxonomy-ranged reference is looked up in the Taxonomy collection; RiskTaxonomy is
-    # declared too so that the script's subclass resolution has somewhere to look.
-    subset = {name: counts[name] for name in ("Risk", "Taxonomy", "RiskTaxonomy")}
+    # A RiskGroup-ranged reference is looked up in the RiskGroup collection.
+    subset = {name: counts[name] for name in ("Risk", "RiskGroup")}
     config = write_config({"atlas": subset}, data_dir)
     output = data_dir / "findings.json"
     exit_code = main([str(config), "--output", str(output), "--allow", "0"])
@@ -51,10 +50,10 @@ def validated(tmp_path_factory):
 def test_dangling_reference_is_exactly_one_referential_finding(validated):
     _, _, _, findings = validated
     about_reference = [
-        f for f in findings if f["instance"] == DANGLING_RISK["isDefinedByTaxonomy"]
+        f for f in findings if f["instance"] == DANGLING_RISK["isPartOf"]
     ]
     assert [f["type"] for f in about_reference] == [REFERENTIAL]
-    assert about_reference[0]["collection"] == "Taxonomy"
+    assert about_reference[0]["collection"] == "RiskGroup"
     assert about_reference[0]["severity"] == "ERROR"
     # The planted row is otherwise valid, so nothing else is said about it.
     assert not [f for f in findings if f["instance"] == DANGLING_RISK["id"]]
