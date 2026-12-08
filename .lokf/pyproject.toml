@@ -13,7 +13,7 @@ description = "LOKF knowledge-bundle tooling for AI-LinkMO."
 requires-python = ">=3.11"
 dependencies = [
     "ktl==0.73.0",
-    "lokf[build,shacl]>=0.10.0",
+    "lokf[build,shacl]>=0.11.0",
     "rust-just==1.59.0",
 ]
 
