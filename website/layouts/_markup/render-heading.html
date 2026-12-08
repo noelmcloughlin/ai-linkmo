@@ -1,4 +1,5 @@
-{{- /* A file with a frontmatter title starts its sections at `#`; the title is the page's one h1, so each heading moves down a level. */ -}}
-{{- $level := cond (.Page.Params.shift | default false) (math.Min 6 (add .Level 1)) .Level -}}
+{{- /* A heading moves by its page's move: down a level under a frontmatter title when the text starts its sections at `#` (top-sections.html), and up a level on a release's page, under the version that is its title. None moves to h1, the title's level. */ -}}
+{{- $level := .Level -}}
+{{- with .Page.Params.move }}{{ $level = math.Min 6 (math.Max 2 (add $.Level .)) }}{{ end -}}
 <h{{ $level }} id="{{ .Anchor }}">{{ .Text }}<a class="anchor" href="#{{ .Anchor }}" aria-label="Link to this section" data-pagefind-ignore{{ partial "own.html" . }}>#</a></h{{ $level }}>
 {{- /**/ -}}

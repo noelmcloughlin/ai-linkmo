@@ -139,6 +139,17 @@ jobs:
           bash scripts/knowledge-conventions.sh knowledge --strict ${since:+--since "$since" --head "$HEAD_SHA"}
         working-directory: .lokf
 
+      # The librarian's `record` job checked each run record against
+      # .lokf/schema/run-record.yaml before `keep` wrote it. This checks the
+      # records on the branch again, so one edited by hand is refused. A host
+      # with no records, or a sidecar from before the record, has none to check.
+      - name: Check the run records
+        run: |
+          if [ -f scripts/knowledge-runs.py ] && compgen -G 'runs/*.yaml' >/dev/null; then
+            uv run --locked python scripts/knowledge-runs.py check
+          else echo "no run records to check"; fi
+        working-directory: .lokf
+
   provenance:
     name: Check new human confirmations
     # A `human:<id>` verification claims that a named person checked a concept

@@ -15,7 +15,7 @@ root=$(cd "$here/.." && pwd)
 out="$here/generated"
 # The site's own tools, as build.sh runs them, for the two checks below.
 # uv-env.sh installs them, from a package mirror where uv reads one.
-mode=$("$here/scripts/uv-env.sh" "$here")
+mode=$(bash "$here/scripts/uv-env.sh" "$here")
 tool=(uv run --project "$here" "$mode" --quiet)
 # site.toml's values, read by a TOML parser as Hugo reads them, one
 # `name=value` line each. A file the parser refuses stops the build here.
@@ -55,7 +55,7 @@ fi
 
 # The bundle's own tools: lokf, and the LinkML it is built on, installed as
 # the site's own are.
-mode=$("$here/scripts/uv-env.sh" "$root/.lokf")
+mode=$(bash "$here/scripts/uv-env.sh" "$root/.lokf")
 lokf=(uv run --project "$root/.lokf" "$mode" --quiet)
 
 # The domain vocabulary the sidecar's justfile names, so the export carries

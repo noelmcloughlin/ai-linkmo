@@ -40,10 +40,12 @@
   {{- end -}}
   {{- /* The title: the frontmatter's, or the file's first `# ` heading, which then stays the page's h1. */ -}}
   {{- $title := $fm.title -}}
-  {{- $shift := false -}}
+  {{- $titled := false -}}
+  {{- $move := 0 -}}
   {{- if $title -}}
-    {{- $shift = true -}}
+    {{- $titled = true -}}
     {{- $body = strings.TrimPrefix (printf "# %s\n" $title) (strings.TrimLeft "\r\n" $body) -}}
+    {{- if partial "top-sections.html" $body }}{{ $move = 1 }}{{ end -}}
   {{- else -}}
     {{- with findRESubmatch `(?m)^# +(.+?)\s*$` $body 1 -}}{{- $title = index . 0 1 | replaceRE "[*_`]" "" -}}{{- end -}}
   {{- end -}}
@@ -65,7 +67,8 @@
       "concept" $fm
       "conceptId" $id
       "repoPath" (printf ".lokf/knowledge/%s" $rel)
-      "shift" $shift
+      "titled" $titled
+      "move" $move
       "description" (or $fm.description "") -}}
   {{- $.AddPage (merge $page (dict
       "title" (or $title (path.Base $rel))

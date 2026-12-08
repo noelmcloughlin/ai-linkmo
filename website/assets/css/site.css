@@ -21,6 +21,8 @@
   --raise: light-dark(#fff, hsl(45 8% 19%)); --scrim: light-dark(rgb(38 33 22 / .4), rgb(0 0 0 / .6));
   /* A link is a blue quieter than the trust blue. The brand is the walnut of a display case, for what the reader is on and the one main button. */
   --accent: light-dark(#2b5c8c, #9dbcdc); --brand: light-dark(hsl(32 28% 27%), hsl(38 38% 74%)); --tint: color-mix(in srgb, var(--brand) 14%, transparent);
+  /* The knowledge bundle's own colour, a mulberry no trust label uses. Its part of the navigation, its door and its pages take it in place of the walnut. */
+  --bundle: light-dark(hsl(322 32% 30%), hsl(322 38% 80%));
   --person-fg: light-dark(#0c447c, #93c0f2); --person-bg: light-dark(#e6f1fb, #142639);
   --edited-fg: light-dark(#7a4e0b, #e4bd6e); --edited-bg: light-dark(#fbe7c9, #3a2c10);
   --automation-fg: light-dark(#7a4e0b, #e4bd6e); --automation-bg: light-dark(#faeeda, #33290f);
@@ -31,7 +33,8 @@
   --serif: "Source Serif 4", Georgia, serif;
   --sans: "Atkinson Hyperlegible Next", system-ui, sans-serif;
   --mono: ui-monospace, "Cascadia Code", "SF Mono", Menlo, Consolas, monospace;
-  --top: 3.5rem;
+  /* The header's height. Its search box is 44.8px tall at any text size, so with the header's padding and coloured line it needs 3.8rem at Medium. */
+  --top: 3.8rem;
   scroll-padding-top: calc(var(--top) + 1rem);
 }
 :root[data-theme="light"] { color-scheme: light; }
@@ -40,6 +43,7 @@
 :root[data-size="large"] { font-size: 112.5%; }
 :root[data-size="larger"] { font-size: 125%; }
 * { box-sizing: border-box; }
+[data-part="bundle"]:is(.section, .door), body[data-part="bundle"] :is(.top, main, .aside) { --brand: var(--bundle); --tint: color-mix(in srgb, var(--bundle) 14%, transparent); }
 body { margin: 0; background: var(--bg); color: var(--fg); font: 1rem/1.6 var(--sans); overflow-wrap: break-word; }
 /* A link's underline is fainter than its words until the pointer or the focus is on it. */
 a { color: var(--accent); text-underline-offset: .15em; text-decoration-thickness: 1px; text-decoration-color: color-mix(in srgb, currentColor 45%, transparent); }
@@ -57,7 +61,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .eyebrow a { color: inherit; }
 
 /* The header: the brand, the search box, the Display menu and two links. */
-.top { position: sticky; top: 0; z-index: 10; display: flex; gap: .75rem; align-items: center; min-height: var(--top); padding: .4rem 1rem; background: var(--panel); border-bottom: 1px solid var(--line); }
+.top { position: sticky; top: 0; z-index: 10; display: flex; gap: .75rem; align-items: center; min-height: var(--top); padding: .4rem 1rem; background: var(--panel); border-bottom: 3px solid var(--brand); }
 .brand { display: flex; gap: .5rem; align-items: center; margin-right: auto; font: 600 1.1rem var(--serif); color: var(--fg); text-decoration: none; }
 .top__button { padding: .35rem .6rem; border: 1px solid var(--rule); border-radius: 6px; background: var(--card); color: var(--fg); font-size: .9rem; text-decoration: none; white-space: nowrap; }
 .top__menu, .sidebar__close { display: none; }
@@ -109,6 +113,7 @@ main { min-width: 0; padding: 1.5rem 0 4rem; }
 .section .icon, .section--link .icon { box-sizing: content-box; padding: .3rem; border: 1px solid var(--line); border-radius: 7px; background: var(--card); color: var(--brand); }
 .section[open] > summary .icon { background: var(--brand); border-color: var(--brand); color: var(--bg); }
 .section--link { margin-top: .9rem; padding-top: .7rem; }
+.sidebar a.section--repo { display: none; }
 /*
   A concept's neighbours, down one line: those that point at it, the concept
   itself, then those it points at. The line is each list's left edge, and it
@@ -128,8 +133,13 @@ main { min-width: 0; padding: 1.5rem 0 4rem; }
 /* The page's own words. They keep to a line a reader can follow. A table, a diagram, long code and the home page's lead may run wider. */
 .prose { max-width: 62rem; }
 .prose > * { max-width: 46rem; }
-.prose > :is(table, .mermaid, .hero), .prose.wide > * { max-width: none; }
+.prose > :is(table, .diagram, .hero, .doors), .prose.wide > * { max-width: none; }
 .prose > .highlight { width: fit-content; min-width: min(46rem, 100%); max-width: 100%; }
+/* Above everything: the part of the site the page is in, drawn as that part's heading is in the navigation. */
+.wing { display: flex; flex-wrap: wrap; gap: .1rem .6rem; align-items: center; max-width: 46rem; margin: 0 0 1rem; color: var(--muted); font-size: .88rem; }
+.wing .icon, .door__title .icon { box-sizing: content-box; padding: .28rem; border-radius: 7px; background: var(--brand); color: var(--bg); }
+.wing :is(a, .wing__name) { color: var(--brand); font: 600 1rem var(--serif); text-decoration: none; }
+.wing a:is(:hover, :focus-visible) { text-decoration: underline; }
 /* Above the words: the page's reading levels, and its sections, closed until the reader asks for them. */
 .tools { max-width: 46rem; font-size: .9rem; }
 .tools:has(.seg) { margin-bottom: 1.2rem; }
@@ -156,21 +166,32 @@ main { min-width: 0; padding: 1.5rem 0 4rem; }
 .prose blockquote { margin-left: 0; padding-left: 1rem; border-left: 3px solid var(--line); color: var(--muted); }
 .anchor { margin-left: .4rem; color: var(--muted); text-decoration: none; opacity: 0; }
 :is(h2, h3, h4):hover .anchor, .anchor:focus-visible { opacity: 1; }
-.copy { position: absolute; top: .4rem; right: .4rem; padding: .1rem .5rem; border: 1px solid var(--line); border-radius: 4px; background: var(--card); color: var(--muted); font: .8rem var(--sans); opacity: 0; }
-pre:hover .copy, .copy:focus-visible { opacity: 1; }
+.copy, .enlarge { position: absolute; top: .4rem; right: .4rem; padding: .1rem .5rem; border: 1px solid var(--line); border-radius: 4px; background: var(--card); color: var(--muted); font: .8rem var(--sans); opacity: 0; }
+pre:hover .copy, .diagram:hover .enlarge, :is(.copy, .enlarge):focus-visible { opacity: 1; }
 .lead { color: var(--muted); font-size: 1.1rem; }
 .alert { margin: 1rem 0; padding: .4rem 1rem; border-left: 4px solid var(--accent); border-radius: 0 6px 6px 0; background: var(--panel); }
 .alert__title { margin: .3rem 0; font-weight: 600; }
 .alert--warning, .alert--caution { border-color: var(--chart-edited); }
-/* The home page's buttons, as near equal in width as the longest label allows, wrapping on a narrow screen. One whose page the repository lacks keeps its place, greyed. */
+/* A door's buttons, as near equal in width as the longest label allows, wrapping on a narrow screen. */
 .actions { display: flex; flex-wrap: wrap; gap: .6rem; margin: 0 0 1.5rem; }
 .actions > .button { flex: 1 1 0; max-width: 12rem; }
 .button { padding: .45rem .6rem; border: 1px solid var(--brand); border-radius: 999px; background: var(--brand); color: var(--bg); text-align: center; text-decoration: none; font-weight: 600; white-space: nowrap; }
 .button--secondary { background: none; color: var(--brand); }
-.button--missing { border-style: dashed; border-color: var(--rule); background: none; color: var(--muted); font-weight: 400; cursor: not-allowed; }
-.actions > .muted { align-self: center; }
+/* The home page's two doors, side by side, or one under the other on a narrow screen. Each has its part's colour along its top, and its buttons along its foot. */
+.doors { container-type: inline-size; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(20rem, 100%), 1fr)); gap: 1rem; margin: 0 0 2.2rem; }
+.door { display: flex; flex-direction: column; padding: 1rem 1.2rem 1.1rem; border: 1px solid var(--line); border-top: 4px solid var(--brand); border-radius: 10px; background: var(--card); box-shadow: 0 6px 18px -12px #0006; }
+.door__title { display: flex; gap: .6rem; align-items: center; margin: 0; color: var(--brand); font: 600 1.35rem/1.2 var(--serif); }
+.door__lead { margin: .5rem 0 .8rem; color: var(--muted); }
+.door .ladder { margin: 0 0 .5rem; }
+.door__states { display: flex; flex-wrap: wrap; gap: .1rem 1rem; margin: 0 0 .9rem; padding: 0; list-style: none; color: var(--muted); font-size: .85rem; }
+.door__states b { color: var(--fg); }
+.door .actions { margin: auto 0 0; font-size: .95rem; }
+/* Two doors side by side need 41rem. Where they stand one under the other, as on a phone, they drop their leads, so the README's title is still on the first screen. */
+@container (width < 41rem) { .door__lead { display: none; } }
 /* A figure or a diagram at full size, over the dimmed page. It takes the window, and Escape or Close puts it away. */
 .figure { cursor: zoom-in; }
+/* A diagram's Enlarge button sits in its corner, as a code block's Copy button does. */
+.diagram { position: relative; }
 .zoom { width: 96vw; height: 94vh; max-width: none; max-height: none; padding: 3rem 1rem 1rem; border: 1px solid var(--rule); border-radius: 10px; background: var(--bg); color: var(--fg); cursor: zoom-out; }
 .zoom[open] { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; }
 .zoom::backdrop { background: var(--scrim); }
@@ -201,7 +222,6 @@ pre:hover .copy, .copy:focus-visible { opacity: 1; }
 .plaques a:is(:hover, :focus-visible) { border-color: var(--brand); }
 .plaques code { padding: 0; background: none; font-size: .95rem; font-weight: 600; }
 .plaques span { display: block; color: var(--muted); font-size: .85rem; line-height: 1.4; }
-.hero .actions { margin: 1.2rem 0 0; }
 
 /* What a link to a concept shows on hover or focus: its trust label and definition. */
 a[data-preview] { position: relative; }
@@ -285,15 +305,17 @@ a[data-preview]:is(:hover, :focus-visible)::after { content: attr(data-preview) 
 /*
   The graph page: a bar of tools, then the filters beside the graph. The
   filters are lists, one under another, each with its own All and None, so a
-  bundle of many types or relations scrolls and never wraps. The whole
-  explorer fills the screen when asked.
+  bundle of many types or relations scrolls and never wraps. The graph is as
+  tall as the window less what stands above it: the header, the line naming
+  the bundle, the heading, its words and the bar. The whole explorer fills
+  the screen when asked.
 */
 .graph { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: .6rem; }
 .graph__bar { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
 .graph__bar :is(input, button), .filter button { padding: .3rem .65rem; border: 1px solid var(--rule); border-radius: 6px; background: var(--card); color: var(--fg); font-size: .9rem; }
 .graph__bar input { width: 14rem; font: inherit; font-size: .9rem; }
 .graph__status { margin: 0 0 0 auto; }
-.graph__body { display: grid; grid-template-columns: 15rem minmax(0, 1fr); gap: .6rem; height: max(26rem, calc(100vh - 19rem)); }
+.graph__body { display: grid; grid-template-columns: 15rem minmax(0, 1fr); gap: .6rem; height: max(26rem, calc(100vh - 21.6rem)); }
 .graph__filters { overflow: auto; padding: .3rem .6rem; border: 1px solid var(--line); border-radius: 8px; background: var(--card); font-size: .88rem; }
 .filter + .filter { border-top: 1px solid var(--line); }
 .filter summary { padding: .4rem 0; font-weight: 600; cursor: pointer; }
@@ -345,6 +367,7 @@ a[data-preview]:is(:hover, :focus-visible)::after { content: attr(data-preview) 
   /* The menu covers the page. align-self is set back, since on a positioned box "start" would shrink it to its links and leave the page showing under them. */
   .sidebar:target { display: block; position: fixed; inset: 0; z-index: 15; align-self: stretch; max-height: none; padding: 1rem; background: var(--bg); }
   .sidebar:target .sidebar__close { display: block; margin-bottom: .8rem; }
+  .sidebar a.section--repo { display: flex; }
   .bar { grid-template-columns: 1fr 2.5rem; } .bar__track { grid-column: 1 / -1; grid-row: 2; }
   .card dl { grid-template-columns: minmax(0, 1fr); } .card__more > dl > dd { padding-top: 0; border-top: 0; }
   .hero { padding: 1rem; }
@@ -357,4 +380,4 @@ a[data-preview]:is(:hover, :focus-visible)::after { content: attr(data-preview) 
 }
 @media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
 @media (forced-colors: active) { .dot, .label, .chip, .card, .seg > * { forced-color-adjust: auto; border: 1px solid CanvasText; } .seg > :is(:has(:checked), [aria-current]) { background: Highlight; color: HighlightText; } }
-@media print { .top, .sidebar, .aside, .tools, .pager, .copy, .edit, .skip, .hero .actions { display: none !important; } .layout { display: block; } .card__more > dl { display: grid; } }
+@media print { .top, .sidebar, .aside, .tools, .pager, .copy, .enlarge, .edit, .skip, .wing, .doors { display: none !important; } .layout { display: block; } .card__more > dl { display: grid; } }

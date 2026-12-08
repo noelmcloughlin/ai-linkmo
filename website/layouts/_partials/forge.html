@@ -1,0 +1,2 @@
+{{- /* What a link to the repository says: GitHub where site.toml's repo is on GitHub, and Repository on any other forge. */ -}}
+{{- return cond (strings.Contains (site.Params.repo | default "") "//github.com/") "GitHub" "Repository" -}}
