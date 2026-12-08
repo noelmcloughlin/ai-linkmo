@@ -1,7 +1,7 @@
 {{ define "main" }}
 {{- $all := partialCached "concepts.html" "concepts" }}
 <article class="prose">
-  {{- if not (and .Params.docName (not .Params.shift)) }}<h1>{{ partial "title.html" . }}</h1>{{ end }}
+  {{- if not (and .Params.docName (not .Params.titled)) }}<h1>{{ partial "title.html" . }}</h1>{{ end }}
   {{- if eq .Path "/knowledge" }}
   {{- /* The bundle's own page: what its root file declares, then its index as written. */ -}}
   {{- $c := .Params.concept }}

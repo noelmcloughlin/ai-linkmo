@@ -8,7 +8,8 @@
 */ -}}
 {{- $levels := index (partialCached "levels.html" "levels") .RelPermalink -}}
 {{- $toc := "" -}}
-{{- if not .IsHome }}{{ $toc = cond (.Params.shift | default false) (.Fragments.ToHTML 1 2 false) (.Fragments.ToHTML 2 3 false) }}{{ end -}}
+{{- /* The sections are the headings the page draws as h2 and h3, read at the levels its text writes them, before render-heading.html moves them. */ -}}
+{{- if not .IsHome }}{{ $move := .Params.move | default 0 }}{{ $toc = .Fragments.ToHTML (sub 2 $move) (sub 3 $move) false }}{{ end -}}
 {{- if not (strings.Contains $toc "<li>") }}{{ $toc = "" }}{{ end -}}
 {{- $toc = $toc | replaceRE `\A\s*<nav[^>]*>|</nav>\s*\z` "" -}}
 {{- if or $levels $toc }}

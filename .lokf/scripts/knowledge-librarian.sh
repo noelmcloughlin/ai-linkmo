@@ -33,6 +33,9 @@
 #     diffs the working tree to decide on a pull request. When the caller
 #     allows a skip, a run that knowledge-report.sh finds quiet exits 0
 #     before the agent is called.
+#   - An agent that exits with an error fails the run with that status, and
+#     nothing it wrote is applied. The status goes to the file
+#     KNOWLEDGE_AGENT_STATUS_OUT names, for the run record.
 #
 # Inputs (env):
 #   AGENT_CLI           command that runs the agent given a prompt via -p "<prompt>"
@@ -59,6 +62,8 @@
 #                       whether the index leads an agent to the concept behind
 #                       each question readers asked (one more agent call)
 #   KNOWLEDGE_RETRIEVAL_OUT  optional: a file to write that one score line to
+#   KNOWLEDGE_AGENT_STATUS_OUT  optional: a file to write the agent command's exit
+#                       status to once it returns, for the run record
 #
 set -euo pipefail
 
@@ -415,7 +420,7 @@ on_exit() {
 # the agent returns.
 clear_outputs() {
   local out
-  for out in "${KNOWLEDGE_PATCH_OUT:-}" "${KNOWLEDGE_HANDOFF_OUT:-}" "${KNOWLEDGE_RETRIEVAL_OUT:-}"; do
+  for out in "${KNOWLEDGE_PATCH_OUT:-}" "${KNOWLEDGE_HANDOFF_OUT:-}" "${KNOWLEDGE_RETRIEVAL_OUT:-}" "${KNOWLEDGE_AGENT_STATUS_OUT:-}"; do
     [ -z "$out" ] || rm -f "$out"
   done
 }
@@ -469,14 +474,24 @@ main() {
   echo "knowledge-librarian: refreshing the .lokf/ bundle via AGENT_CLI"
   # The key reaches the agent through its environment, under the name it
   # reads, and never appears in a process's argument list.
+  local agent_rc=0
   (
     if [ -n "$key_name" ]; then export "$key_name=$agent_key"; fi
     run_agent "$prompt"
-  )
+  ) || agent_rc=$?
 
   # Restore before the checks below read git, not only at exit.
   restore_git_state
   clear_outputs
+
+  # The agent command's exit status, for the run record. An agent that failed
+  # hands nothing on, and the run fails with its status.
+  if [ -n "${KNOWLEDGE_AGENT_STATUS_OUT:-}" ]; then printf '%s\n' "$agent_rc" > "$KNOWLEDGE_AGENT_STATUS_OUT"; fi
+  if [ "$agent_rc" -ne 0 ]; then
+    echo "knowledge-librarian: the agent exited with status $agent_rc, so nothing it wrote is applied" >&2
+    rm -f .lokf/patch.yaml
+    exit "$agent_rc"
+  fi
 
   # The agent may not commit: a commit would move what the checks below
   # compare with.

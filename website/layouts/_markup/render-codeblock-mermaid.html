@@ -1,2 +1,3 @@
-<pre class="mermaid" data-pagefind-ignore{{ partial "own.html" . }}>{{ .Inner | htmlEscape | safeHTML }}</pre>
+{{- /* A box of its own holds the diagram's Enlarge button beside the drawing, which Mermaid writes over the pre's text. */ -}}
+<div class="diagram"{{ partial "own.html" . }}><pre class="mermaid" data-pagefind-ignore{{ partial "own.html" . }}>{{ .Inner | htmlEscape | safeHTML }}</pre></div>
 {{- .Page.Store.Set "hasMermaid" true -}}

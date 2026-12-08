@@ -14,7 +14,7 @@
 {{- if and (hasPrefix $rel "docs/") (hasSuffix $rel ".md") }}{{ $at = $rel }}{{ else if and .IsHome (eq $rel "README.md") }}{{ $at = "index.md" }}{{ else if and (eq .Path "/spec") (eq $rel "SPEC.md") }}{{ $at = "spec.md" }}{{ end -}}
 {{- with $at -}}
   {{- $text := $.RawContent -}}
-  {{- if $.Params.shift -}}
+  {{- if $.Params.titled -}}
     {{- $text = printf "# %s\n\n%s" $.Title (strings.TrimLeft "\r\n" $text) -}}
   {{- else -}}
     {{- with findRESubmatch `(?ms)^# .*` $text 1 }}{{ $text = index . 0 0 }}{{ end -}}
