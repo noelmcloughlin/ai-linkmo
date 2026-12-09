@@ -1,0 +1,40 @@
+{{ define "main" }}
+{{- /*
+  One database. The page says what the metadata says of it and links the
+  file. browse.js draws the rest: it starts browse-worker.js, which loads
+  SQLite's WebAssembly build and the database from this site and opens the
+  database in the reader's browser.
+*/ -}}
+{{- $d := .Params.database -}}
+{{- $named := partialCached "browse-classes.html" $d $d.name -}}
+{{- $engine := partial "vendor.html" "sqlite3" -}}
+{{- $wasm := partial "vendor.html" "sqlite3-wasm" -}}
+{{- $worker := resources.Get "js/browse-worker.js" | minify -}}
+<article class="prose">
+  <p class="eyebrow"><a href="{{ .Parent.RelPermalink }}">{{ .Parent.Title }}</a></p>
+  <h1>{{ .Title }}</h1>
+  {{- with $d.description }}
+  <p class="lead">{{ . }}</p>
+  {{- end }}
+  <p class="muted" data-pagefind-ignore><a href="{{ printf "browse/%s" $d.file | relURL }}" download>Download {{ $d.file }}</a>, {{ $d.size }}.
+    {{- with $d.source }} Source: {{ with $d.source_url }}<a href="{{ . }}">{{ $d.source }}</a>{{ else }}{{ . }}{{ end }}.{{ end }}
+    {{- with $d.license }} Licence: {{ with $d.license_url }}<a href="{{ . }}">{{ $d.license }}</a>{{ else }}{{ . }}{{ end }}.{{ end }}
+  </p>
+  {{ partial "browse-named.html" $d }}
+  <noscript><p>The tables need JavaScript. The link above downloads the database, which any SQLite tool opens.</p></noscript>
+  {{- /* Each script's address ends in a part of its hash, so a browser never pairs one release's module with another's binary. A library the build could not have has stopped it by now, in its own words. */}}
+  {{- if and $engine $wasm }}
+  <div id="browse" class="browse" data-pagefind-ignore data-src="{{ printf "browse/%s" $d.file | relURL }}" data-name="{{ $d.name }}" data-bytes="{{ int $d.bytes }}" data-size="{{ $d.size }}"
+    {{- if .Params.metadata }} data-metadata="{{ "browse/metadata.json" | relURL }}"{{ end }}{{ with $named.links }} data-classes="{{ jsonify . }}" data-schema="{{ $named.schema.Title }}" data-schema-href="{{ $named.schema.RelPermalink }}"{{ end }} data-engine="{{ $engine.RelPermalink }}?v={{ site.Params.vendor.sqlite3.sha256 | truncate 8 "" }}" data-wasm="{{ $wasm.RelPermalink }}?v={{ (index site.Params.vendor "sqlite3-wasm").sha256 | truncate 8 "" }}" data-worker="{{ $worker.RelPermalink }}?v={{ crypto.SHA256 $worker.Content | truncate 8 "" }}">
+    <div class="browse__top">
+      <p class="browse__status muted" role="status"></p>
+      <progress max="1" value="0" aria-label="How much of the database has loaded" hidden></progress>
+    </div>
+    <div class="browse__stage"></div>
+  </div>
+  {{- end }}
+</article>
+{{ end }}
+{{ define "scripts" }}
+{{- with resources.Get "js/browse.js" | minify }}<script src="{{ .RelPermalink }}?v={{ crypto.SHA256 .Content | truncate 8 "" }}" defer></script>{{ end }}
+{{ end }}

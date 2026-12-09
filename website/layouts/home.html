@@ -1,27 +1,19 @@
 {{ define "main" }}
 <article class="prose">
   {{- with and (not (resources.Get "gendoc/core.txt")) (site.GetPage "/schema") }}
-  {{- /* A repository that holds a LinkML schema of its own leads with it: the schema is what the visitor came to see. LOKF core, shown when it holds none, is a line of the bundle's part of the navigation. */ -}}
-  <section class="hero" aria-label="The schema" data-pagefind-ignore>
-    <p class="eyebrow">On exhibit · LinkML schema</p>
+  {{- /* A repository that holds a LinkML schema of its own leads with it: the schema is what the visitor came to see. Each count of its elements links the page of that kind. The lead folds away under its first line, and site.js keeps it as the reader left it. LOKF core, shown when the repository holds no schema, is a line of the bundle's part of the navigation. */ -}}
+  <details class="hero" open data-pagefind-ignore>
+    <summary class="eyebrow">On exhibit · LinkML schema</summary>
     <p class="hero__title"><a href="{{ .RelPermalink }}">{{ .Title }}</a></p>
     {{- with .Params.description }}<p class="hero__lead">{{ partial "inline.html" . }}</p>{{ end }}
     <ul class="hero__counts">
       {{- range .Sections }}
       {{- $n := len .RegularPages }}
-      <li><b>{{ $n }}</b>{{ cond (eq $n 1) (.Title | singularize) .Title | lower }}</li>
+      <li><a href="{{ .RelPermalink }}"><b>{{ $n }}</b> <span>{{ cond (eq $n 1) (.Title | singularize) .Title | lower }}</span></a></li>
       {{- end }}
     </ul>
-    {{- with .GetPage "classes" }}
-    <ul class="plaques">
-      {{- range first 6 .RegularPages.ByTitle }}
-      <li><a href="{{ .RelPermalink }}"><code translate="no">{{ .Title }}</code><span>{{ .Params.description | truncate 90 }}</span></a></li>
-      {{- end }}
-    </ul>
-    {{- end }}
-  </section>
+  </details>
   {{- end }}
-  {{ partial "heroes.html" . }}
   {{- with partial "content.html" . }}
   {{ . }}
   {{- else }}

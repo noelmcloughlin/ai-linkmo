@@ -1,0 +1,14 @@
+{{- /*
+  The sentence that says how many of a database's tables are named after
+  classes of the repository's schema, with a link to the schema. It says
+  nothing of a database with no such table.
+  Called with the database, as generated/browse.json lists it.
+*/ -}}
+{{- $named := partialCached "browse-classes.html" . .name -}}
+{{- $k := len $named.links -}}
+{{- $n := len .tables -}}
+{{- if $k -}}
+<p>
+  {{- if eq $n 1 }}Its table is{{ else if eq $k $n }}Each of its {{ $n }} tables is{{ else if eq $k 1 }}One of its {{ $n }} tables is{{ else }}{{ $k }} of its {{ $n }} tables are{{ end }} named after {{ if or (eq $k 1) (eq $k $n) }}a class{{ else }}classes{{ end }} of the {{ if not (strings.HasSuffix (lower $named.schema.Title) "schema") }}schema {{ end }}<a href="{{ $named.schema.RelPermalink }}">{{ $named.schema.Title }}</a>
+  {{- if eq $k 1 }}{{ range $named.links }}, <a href="{{ .href }}">{{ .table }}</a>{{ end }}{{ end }}. A class's page says what each of its slots holds.</p>
+{{- end -}}

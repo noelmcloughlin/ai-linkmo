@@ -10,6 +10,12 @@ try {
   Object.assign(prefs, JSON.parse(localStorage.getItem("ktl-display") || "{}"));
 } catch {}
 
+function savePrefs() {
+  try {
+    localStorage.setItem("ktl-display", JSON.stringify(prefs));
+  } catch {}
+}
+
 function applyPrefs() {
   root.dataset.theme = prefs.theme;
   root.dataset.size = prefs.size;
@@ -39,9 +45,7 @@ addEventListener("DOMContentLoaded", () => {
     input.checked = prefs[input.name] === input.value;
     input.addEventListener("change", () => {
       prefs[input.name] = input.value;
-      try {
-        localStorage.setItem("ktl-display", JSON.stringify(prefs));
-      } catch {}
+      savePrefs();
       applyPrefs();
     });
     // A choice made by pointer closes the menu. One made with the arrow keys leaves it open, since each key press chooses, and Escape closes it.
@@ -49,6 +53,16 @@ addEventListener("DOMContentLoaded", () => {
   }
   // Again now the page is read, for its figures and for a choice that fell back.
   applyPrefs();
+
+  // The schema's lead on the home page stays folded away, or open, as the reader left it.
+  const exhibit = document.querySelector("details.hero");
+  if (exhibit) {
+    exhibit.open = prefs.exhibit !== "closed";
+    exhibit.addEventListener("toggle", () => {
+      prefs.exhibit = exhibit.open ? "open" : "closed";
+      savePrefs();
+    });
+  }
 
   // The navigation is built once per group, so the current page's link is marked here.
   // A page with no link of its own, such as a retelling, marks the link its main names in data-retells,
@@ -60,6 +74,18 @@ addEventListener("DOMContentLoaded", () => {
     a.setAttribute("aria-current", current === location.pathname ? "page" : "true");
     a.scrollIntoView({ block: "nearest" });
   }
+
+  // A table wider than its page scrolls sideways. While it does, it takes the keyboard's focus, so the arrow keys scroll it.
+  const tables = [...document.querySelectorAll(".prose table")];
+  const reach = () => {
+    for (const table of tables) {
+      if (table.scrollWidth > table.clientWidth) table.setAttribute("tabindex", "0");
+      else table.removeAttribute("tabindex");
+    }
+  };
+  reach();
+  // A table's width follows the window, the Text size and the page's fonts, which load last.
+  for (const [target, type] of [[window, "resize"], [window, "load"], [document, "displaychange"]]) target.addEventListener(type, reach);
 
   // A Copy button on each code block.
   for (const pre of document.querySelectorAll(".prose pre:not(.mermaid)")) {

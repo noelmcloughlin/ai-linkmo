@@ -54,11 +54,13 @@
 #
 # Operations (each a mapping under `ops:` with `op:` and `path:`):
 #   create    frontmatter + body for a concept that does not exist yet
-#   patch     edits (replace / insert_after / append) and `set` frontmatter keys
-#   rewrite   a whole new body, and `set` as on patch; the lokf:related block and open questions carry over
+#   patch     edits (replace / insert_after / append), `set` frontmatter keys and `unset` ones
+#   rewrite   a whole new body, and `set` and `unset` as on patch; the lokf:related block and open questions carry over
+#   retype    another class of the schema for the same concept, with `set` and `unset` as on patch
 #   question  one open question, in the curator's shape, with this run's actor
 #   resolve   withdraws one open question this run's actor asked; never a person's note
 #   recheck   this run's own `verified` event, replacing its previous one
+#   repin     another `revision` on this run's own records, for the same source; nothing else changes
 #   delete    the concept, its index bullets, and a log line saying why
 #   reindex   both index bullets re-derived from the frontmatter; the concept itself is not touched
 # An operation may carry only the keys it reads, which KEYS below lists.
@@ -75,6 +77,7 @@ import argparse
 import copy
 import datetime as dt
 import difflib
+import hashlib
 import json
 import os
 import re
@@ -114,12 +117,29 @@ CURATOR_ACTOR = "process:ktl-curator"
 # Matched case-insensitively, and including the event-internal keys, so a
 # patch cannot write a top-level `by: human:...` or a `Verified:` that a line
 # reader would skip but a person, or another parser, could read as provenance.
-# `revised` and `refuted`, the event slots of LOKF 0.9.0, each carry an actor,
+# `revised` and `refuted`, LOKF's event slots, each carry an actor,
 # so they belong to the script and the curator like the rest.
+# One spelling in other letters passes: a slot the bundle's domain vocabulary
+# declares in exactly those letters on the concept's class, as a `Status` of a
+# published schema is, with a value that names no person. Bundle.domain_key
+# holds the rule.
 DENIED_SET = {"id", "type", "generated", "verified", "revised", "refuted", "status", "stale_after", "timestamp", "by", "at", "revision"}
 DENIED_CREATE = {"generated", "verified", "revised", "refuted", "status", "stale_after", "timestamp", "by", "at", "revision"}
 # Where knowledge-report.sh reads a retired concept's successor, which ktl-curator writes on a person's word.
 SUCCESSOR_KEYS = {"isreplacedby", "relations"}
+# The keys every concept carries, which `unset` leaves: the index bullets are
+# made of the two.
+KEPT_KEYS = {"title", "description"}
+# What `repin` takes: a commit's full hash, or the digest of a file. Rule 6 of
+# knowledge-conventions.sh asks git about the first and the report script
+# compares the second, so the pen holds a new pin to both before it writes.
+PIN_RE = re.compile(r"[0-9a-f]{40}|sha256:[0-9a-f]{64}")
+COMMIT_RE = re.compile(r"[0-9a-f]{7,40}")
+DIGEST_RE = re.compile(r"sha256:[0-9a-f]{64}")
+# A `resource` that is no file of the repository, as rule 6 reads one: a URL
+# or another scheme of two characters at least, so a Windows drive letter is
+# still a path.
+SCHEME_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.-]+:")
 RELATED_START, RELATED_END = "<!-- lokf:related -->", "<!-- /lokf:related -->"
 OPEN_Q = "## Open questions"
 # The longest `sources[].excerpt` the pen writes, counted with each run of
@@ -156,11 +176,13 @@ IGNORABLE = re.compile("[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2065\u3164
 LOGGED = ("log", "from_feedback", "asked")
 KEYS = {
     "create": ("frontmatter", "body", "revision", *LOGGED),
-    "patch": ("edits", "set", "revision", *LOGGED),
-    "rewrite": ("body", "set", "revision", *LOGGED),
+    "patch": ("edits", "set", "unset", "revision", *LOGGED),
+    "rewrite": ("body", "set", "unset", "revision", *LOGGED),
+    "retype": ("type", "set", "unset", "revision", *LOGGED),
     "question": ("text", *LOGGED),
     "resolve": ("target", *LOGGED),
     "recheck": (),
+    "repin": ("revision",),
     "delete": LOGGED,
     "reindex": (),
 }
@@ -210,6 +232,7 @@ ops:
       - append: { content: "## Retention\n\nRows older than 13 months are dropped." }   # before ## Open questions, if any
     set:
       description: The orders table, loaded nightly at 03:00 from the Orders API.
+    unset: [documentation]       # optional; frontmatter keys to remove, never title, description or a key the script stamps
     log: "**Changed**: the load moved to 03:00; `etl/orders.yaml` says so since 2026-08-01."
     from_feedback: "- **Disagreement** - `datasets/orders-db.md` says 02:00; `etl/orders.yaml` now says 03:00. - docent"
 
@@ -218,9 +241,15 @@ ops:
     body: |
       # Overview
       ...
-    set:                         # optional; frontmatter keys to set, as on patch
+    set:                         # optional; frontmatter keys to set, and `unset` to remove, as on patch
       description: How a release is cut and published by the release workflow.
     log: "the release page was rewritten around the new workflow"
+
+  - op: retype                   # another class of the schema for the same concept; the id, the body and the index bullets stay
+    path: services/orders-export.md
+    type: Dataset
+    unset: [endpoint]            # optional; the keys the new class does not take, and `set` for those it needs, as on patch
+    log: "**Changed**: Orders export is a Dataset; `etl/export.yaml` writes a file and serves nothing."
 
   - op: question                 # one open question in the curator's shape; sets status: draft
     path: policies/retention.md
@@ -233,6 +262,10 @@ ops:
 
   - op: recheck                  # this run's own verified event, replacing its previous one where it stood
     path: glossary/order.md
+
+  - op: repin                    # another revision on this run's own records, once a rebase, an amend or a squash has replaced the commit; the source is the same, so no day and no text changes
+    path: glossary/customer.md
+    revision: "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"   # the digest of the file as committed, or the full hash of a commit the history of HEAD holds
 
   - op: reindex                  # both index bullets re-derived from the frontmatter; the concept is not written
     path: policies/retention.md
@@ -698,6 +731,8 @@ class Bundle:
         self.feedback_handled: list[str] = []
         self.ledger_lines: list[str] = []
         self.demoted: list[str] = []  # concepts a person confirmed that this run edited
+        self.uncompared: list[str] = []  # repins whose old revision this clone no longer holds
+        self.domain: dict | None = None  # the domain vocabulary's classes and their slots, read on first need
         self.shared_confirmed: list[str] = []  # those of them the patch's own log line speaks for
         self.base_iri = self.read_base_iri()
 
@@ -738,7 +773,7 @@ class Bundle:
         fm_in = op.get("frontmatter")
         if not isinstance(fm_in, dict):
             raise Refused(f"{path}: create needs a frontmatter mapping")
-        denied = sorted(k for k in fm_in if k.lower() in DENIED_CREATE)
+        denied = sorted(k for k in fm_in if k.lower() in DENIED_CREATE and not self.domain_key(path, fm_in.get("type"), k, fm_in[k]))
         if denied:
             raise Refused(f"{path}: create may not set {', '.join(denied)}; the script stamps provenance and status")
         if not isinstance(fm_in.get("type"), str) or not fm_in["type"]:
@@ -766,6 +801,27 @@ class Bundle:
         self.index_set(path, title, description)
         self.log(op, f"**Added**: {title}, from `{fm.get('resource', 'the repository')}`.")
 
+    def domain_key(self, path: str, kind, key: str, value=None) -> bool:
+        """Whether a key spelt like a reserved one, in other letters, is the domain vocabulary's own.
+
+        The script keeps `status`, `verified` and the rest in any letter case,
+        so no patch writes a `Verified:` that a line reader skips and a person
+        reads as provenance. A published schema may spell a slot of its own
+        that way, as CWE's `Status` is. Such a key passes only in exactly the
+        letters the vocabulary declares, on the class the concept has, and
+        with a value that names no person. The reserved spelling itself never
+        passes.
+        """
+        if key == key.lower() or not isinstance(kind, str):
+            return False
+        if self.domain is None:
+            self.domain = domain_classes(self.root / ".lokf")
+        if key not in self.domain.get(kind, ()):
+            return False
+        if names_person(value):
+            raise Refused(f"{path}: {key} is a slot of the domain vocabulary, and its value names a human: actor, which only ktl-curator writes")
+        return True
+
     def stamp(self, op: dict) -> dict:
         g = {"by": self.by, "at": self.now}
         rev = op.get("revision")
@@ -785,10 +841,11 @@ class Bundle:
         sets = op.get("set", {})
         if not isinstance(edits, list) or not isinstance(sets, dict):
             raise Refused(f"{path}: patch takes a list of edits and a mapping of keys to set")
-        if not edits and not sets:
+        if not edits and not sets and not op.get("unset"):
             raise Refused(f"{path}: patch changes nothing")
         for edit in edits:
             self.apply_edit(c, edit)
+        self.unset_frontmatter(c, op.get("unset", []), sets)
         self.set_frontmatter(c, sets)
         c.fm["generated"] = self.stamp(op)
         c.touched = True
@@ -817,9 +874,9 @@ class Bundle:
         """Sets the frontmatter keys an operation's `set` names. `patch` and `rewrite` both call it, so the two refuse the same keys and check a title and a description the same way. Each calls it before it stamps `generated` and rewrites the index bullets, so the bullets carry a changed title or description."""
         if not isinstance(sets, dict):
             raise Refused(f"{c.path}: set is a mapping of frontmatter keys to their values")
-        denied = sorted(k for k in sets if k.lower() in DENIED_SET)
+        denied = sorted(k for k in sets if k.lower() in DENIED_SET and not self.domain_key(c.path, c.fm.get("type"), k, sets[k]))
         if denied:
-            raise Refused(f"{c.path}: set may not touch {', '.join(denied)}; those belong to the script, the curator or the schema")
+            raise Refused(f"{c.path}: set may not touch {', '.join(denied)}; those belong to the script, the curator or the schema" + ("; retype changes a type" if "type" in (k.lower() for k in denied) else ""))
         successor = sorted(k for k in sets if k.lower() in SUCCESSOR_KEYS)
         if successor and c.retired():
             raise Refused(f"{c.path}: a person retired this concept, so set may not touch {', '.join(successor)}: its successor is that person's word; name it in the hand-off instead")
@@ -831,6 +888,125 @@ class Bundle:
             if k == "sources":
                 self.check_excerpts(c.path, v)
             c.fm[k] = v
+
+    def unset_frontmatter(self, c: Concept, keys, sets) -> None:
+        """Removes the frontmatter keys an operation's `unset` names. `patch`, `rewrite` and `retype` call it before `set_frontmatter`. It refuses the keys `set` refuses, the two every concept carries, and a key the concept does not hold, since a removal that removes nothing would pass a dry run and change nothing."""
+        if not isinstance(keys, list) or not all(isinstance(k, str) and k for k in keys):
+            raise Refused(f"{c.path}: unset is a list of frontmatter keys")
+        denied = sorted(k for k in keys if k.lower() in DENIED_SET and not self.domain_key(c.path, c.fm.get("type"), k))
+        if denied:
+            raise Refused(f"{c.path}: unset may not touch {', '.join(denied)}; those belong to the script, the curator or the schema")
+        kept = sorted(k for k in keys if k.lower() in KEPT_KEYS)
+        if kept:
+            raise Refused(f"{c.path}: unset may not remove {', '.join(kept)}; every concept carries both, and set changes them")
+        successor = sorted(k for k in keys if k.lower() in SUCCESSOR_KEYS)
+        if successor and c.retired():
+            raise Refused(f"{c.path}: a person retired this concept, so unset may not touch {', '.join(successor)}: its successor is that person's word; name it in the hand-off instead")
+        both = sorted(k for k in keys if isinstance(sets, dict) and k in sets)
+        if both:
+            raise Refused(f"{c.path}: {', '.join(both)} is under both set and unset")
+        absent = sorted(k for k in keys if k not in c.fm)
+        if absent:
+            raise Refused(f"{c.path}: unset names {', '.join(absent)}, which the concept does not hold")
+        for k in keys:
+            c.fm.pop(k, None)
+
+    def retype(self, op: dict) -> None:
+        """Another class for the same concept. The id is the path, and the index bullets are the title and the description, so all three stay. The toolkit's check, which runs on what the patch would write, says whether the new class takes the keys the concept holds."""
+        path = op["path"]
+        c = self.concept(path, must_exist=True)
+        self.guard_writable(c, "retype")
+        new = op.get("type")
+        if not isinstance(new, str) or not new or new != "".join(new.split()) or new != shown(new):
+            raise Refused(f"{path}: retype needs a type, the name of a class of the bundle's schema")
+        was = c.fm.get("type")
+        if new == was:
+            raise Refused(f"{path}: the concept is a {new} already, so retype changes nothing")
+        sets = op.get("set", {})
+        c.fm["type"] = new  # first, so a key of the new class's own passes set
+        self.unset_frontmatter(c, op.get("unset", []), sets)
+        self.set_frontmatter(c, sets)
+        c.fm["generated"] = self.stamp(op)
+        c.touched = True
+        if c.confirmed_by_person() and path not in self.demoted:
+            self.demoted.append(path)
+        self.index_set(path, c.title(), c.description())
+        self.log(op, f"**Changed**: {c.title()} is a {new}, where it was a {was}.", c)
+
+    def git(self, top: Path, *args: str) -> str | None:
+        """What git prints for one question about the repository at `top`, or None when git is absent, fails or says no."""
+        try:
+            done = subprocess.run(["git", "-C", str(top), *args], capture_output=True, timeout=60)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        return done.stdout.decode("utf-8", "replace").strip() if done.returncode == 0 else None
+
+    def digest(self, top: Path, blob: str) -> str | None:
+        """The SHA-256 of one file as git holds it, which is what `git show <commit>:<path> | sha256sum` prints."""
+        try:
+            done = subprocess.run(["git", "-C", str(top), "cat-file", "blob", blob], capture_output=True, timeout=60)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        return hashlib.sha256(done.stdout).hexdigest() if done.returncode == 0 else None
+
+    def repin(self, op: dict) -> None:
+        """Another `revision` on this run's own records, for a source that is the same. A rebase, an amend or a squash replaces a commit, and a pin on it then names nothing, which rule 6 of knowledge-conventions.sh refuses. The day each record carries stays, and so does the text, so a concept a person confirmed still reads as confirmed. A person's event is never touched.
+
+        The new pin is held to what the gates ask of one: a commit is in the history of HEAD and holds the resource, and a digest is that of the file as HEAD holds it. Where the clone still holds the old commit, the source there must equal the source at the new pin, since a source that changed is a `patch` or a `rewrite`, with a day of its own."""
+        path = op["path"]
+        c = self.concept(path, must_exist=True)
+        new = op.get("revision")
+        if not isinstance(new, str) or not PIN_RE.fullmatch(new):
+            raise Refused(f"{path}: repin needs a revision that is the full hash of a commit, 40 characters, or sha256: and the 64 characters of a file's digest")
+        resource = c.fm.get("resource")
+        rel = resource.split("#", 1)[0].strip() if isinstance(resource, str) else ""
+        if not rel or SCHEME_RE.match(rel) or rel.startswith(("/", "\\")):
+            raise Refused(f"{path}: repin is for a concept whose resource is a file or a folder of the repository; a revision of any other source comes from reading it again, on a patch or a rewrite")
+        g = c.fm.get("generated")
+        mine = [e for e in ([g] if isinstance(g, dict) else []) + c.events() if e.get("by") == self.by and e.get("revision") not in (None, "")]
+        if not mine:
+            raise Refused(f"{path}: no record of {self.by} here carries a revision, so there is nothing to repin; a person's event is that person's to change, through ktl-curator")
+        olds = sorted({str(e["revision"]) for e in mine})
+        if olds == [new]:
+            raise Refused(f"{path}: the revision is {new} already, so repin changes nothing")
+        top = resource_root(self.root / ".lokf")
+        if self.git(top, "rev-parse", "--is-inside-work-tree") != "true":
+            raise Refused(f"{path}: repin asks git whether the new revision holds {rel}, and {top} is in no git repository")
+        if self.git(top, "rev-parse", "--is-shallow-repository") == "true":
+            raise Refused(f"{path}: repin needs the full history, and this clone is shallow; fetch it whole first (git fetch --unshallow)")
+        if new.startswith("sha256:"):
+            held = self.git(top, "rev-parse", "-q", "--verify", f"HEAD:./{rel}")
+            if held is None:
+                raise Refused(f"{path}: HEAD does not hold {rel}, so there is no committed file for a digest to pin; commit it first")
+            if self.git(top, "cat-file", "-t", held) != "blob":
+                raise Refused(f"{path}: a digest pins one file, and {rel} is a folder; pin the full hash of a commit instead")
+            if "sha256:" + str(self.digest(top, held)) != new:
+                raise Refused(f"{path}: {rel} as HEAD holds it has the digest sha256:{self.digest(top, held)}, not the one given; a digest pins the file as committed (git show HEAD:{rel} | sha256sum)")
+        else:
+            if self.git(top, "cat-file", "-t", new) != "commit":
+                raise Refused(f"{path}: this clone holds no commit {new}")
+            if self.git(top, "merge-base", "--is-ancestor", new, "HEAD") is None:
+                raise Refused(f"{path}: the commit {new[:10]} is not in the history of HEAD, so the gate would refuse the pin; name a commit of this branch's history, or pin the file's digest")
+            held = self.git(top, "rev-parse", "-q", "--verify", f"{new}:./{rel}")
+            if held is None:
+                raise Refused(f"{path}: the commit {new[:10]} does not hold {rel}")
+        for old in olds:
+            if old == new:
+                continue
+            was = None
+            if DIGEST_RE.fullmatch(old):
+                was = old if self.git(top, "cat-file", "-t", held) == "blob" else None
+                now = "sha256:" + str(self.digest(top, held)) if was else None
+            elif COMMIT_RE.fullmatch(old):
+                was = self.git(top, "rev-parse", "-q", "--verify", f"{old}:./{rel}")
+                now = held
+            if was is None:
+                self.uncompared.append(f"{path}: this clone cannot show {rel} as {old[:17]} held it, so the pen did not compare it with the new pin; the claim that the source is the same is yours")
+            elif was != now:
+                raise Refused(f"{path}: {rel} is not the same at {old[:17]} and at {new[:17]}: the source changed, so read it and use patch or rewrite, which stamp the day")
+        for e in mine:
+            e["revision"] = Quoted(new)
+        c.touched = True
 
     def apply_edit(self, c: Concept, edit) -> None:
         if not isinstance(edit, dict) or len(edit) != 1 or next(iter(edit)) not in EDITS:
@@ -912,6 +1088,7 @@ class Bundle:
         if questions and questions_span(new) is None:
             new = new.rstrip("\n") + "\n\n" + c.body[questions[0]:questions[1]].strip("\n") + "\n"
         c.body = new
+        self.unset_frontmatter(c, op.get("unset", []), op.get("set", {}))
         self.set_frontmatter(c, op.get("set", {}))
         c.fm["generated"] = self.stamp(op)
         c.touched = True
@@ -1479,6 +1656,69 @@ EXCERPT_LINE = re.compile(r"^[ \t]+(?:- )?excerpt:", re.M)
 EXCERPT_VERDICT = re.compile(r"(?:Every local excerpt|No local excerpt|\d+ local excerpts? checked)[^\n]*")
 
 
+def domain_classes(lokf_dir: Path) -> dict:
+    """The slots each class of the bundle's domain vocabulary takes, by the class's name, in the letters the vocabulary spells them.
+
+    The vocabulary is the file the justfile's `schema :=` line names, and each
+    file its `imports:` reach beside it, since every file of a vocabulary sits
+    in .lokf/schema/ and LinkML resolves an import from the importing file. A
+    class takes the slots it lists, its attributes, and those of each class it
+    is or mixes in. An import that names no file here, such as `linkml:types`,
+    adds nothing, and a bundle with no vocabulary has no such class.
+    """
+    justfile = lokf_dir / "justfile"
+    try:
+        named = SCHEMA_LINE.search(justfile.read_text(encoding="utf-8")) if justfile.is_file() else None
+    except (OSError, UnicodeDecodeError):
+        named = None
+    if named is None or not named.group(1):
+        return {}
+    classes: dict = {}
+    seen: set = set()
+    queue = [(lokf_dir / named.group(1)).resolve()]
+    while queue:
+        file = queue.pop()
+        if file in seen or not file.is_file():
+            continue
+        seen.add(file)
+        try:
+            doc = yaml.safe_load(file.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, yaml.YAMLError):
+            continue
+        if not isinstance(doc, dict):
+            continue
+        imports = doc.get("imports")
+        for name in imports if isinstance(imports, list) else []:
+            if isinstance(name, str) and name and ":" not in name:
+                queue.append((file.parent / f"{name}.yaml").resolve())
+        found = doc.get("classes")
+        for name, body in (found.items() if isinstance(found, dict) else []):
+            classes.setdefault(str(name), body if isinstance(body, dict) else {})
+
+    def taken(name: str, trail: tuple = ()) -> set:
+        body = classes.get(name)
+        if body is None or name in trail:
+            return set()
+        listed, attributes, mixins = body.get("slots"), body.get("attributes"), body.get("mixins")
+        own = {str(slot) for slot in (listed if isinstance(listed, list) else [])}
+        own |= {str(slot) for slot in (attributes if isinstance(attributes, (dict, list)) else [])}
+        for parent in [body.get("is_a"), *(mixins if isinstance(mixins, list) else [])]:
+            if isinstance(parent, str):
+                own |= taken(parent, (*trail, name))
+        return own
+
+    return {name: taken(name) for name in classes}
+
+
+def names_person(value) -> bool:
+    """Whether a value holds a `human:` actor anywhere, as a key or as text."""
+    if isinstance(value, dict):
+        return any(names_person(k) or names_person(v) for k, v in value.items())
+    if isinstance(value, list):
+        return any(names_person(v) for v in value)
+    return isinstance(value, str) and "human:" in value.lower()
+
+
 def resource_root(lokf_dir: Path) -> Path:
     """Where the toolkit looks for a local `resource` of the bundle in .lokf/knowledge: the nearest folder above the bundle that holds `.git`, else .lokf/ itself. The staged copy sits one folder deeper, so the check below names this root."""
     bundle = (lokf_dir / "knowledge").resolve()
@@ -1498,11 +1738,9 @@ def schema_findings(root: Path, files: dict) -> tuple:
     no toolkit, the toolkit cannot run, or the justfile's schema line is not
     in the form the release reads.
 
-    When a concept carries a `sources[].excerpt`, the validator also looks for
-    each excerpt in its local file, as the gate's `just lokf-check-refs` does,
-    and counts an excerpt on a URL without fetching it. `--check-excerpts` is
-    passed only then, since a toolkit older than lokf 0.9.0 knows neither the
-    flag nor the key.
+    The validator also looks for each excerpt in its local file, as the gate's
+    `just lokf-check-refs` does, and counts an excerpt on a URL without
+    fetching it.
     """
     lokf_dir = root / ".lokf"
     exe = next((p for p in (lokf_dir / ".venv" / "bin" / "lokf", lokf_dir / ".venv" / "Scripts" / "lokf.exe") if p.is_file()), None)
@@ -1518,8 +1756,7 @@ def schema_findings(root: Path, files: dict) -> tuple:
         schema = (lokf_dir / named.group(1)).resolve()
         cmd, cwd = cmd + ["--schema", schema.name], schema.parent
     quoting = any(EXCERPT_LINE.search((split_frontmatter(text) or ("", ""))[0]) for text in files.values())
-    if quoting:
-        cmd += ["--check-excerpts", "--root", str(resource_root(lokf_dir))]
+    cmd += ["--check-excerpts", "--root", str(resource_root(lokf_dir))]
     stage = Path(tempfile.mkdtemp(dir=str(lokf_dir), prefix=".pen-check-"))
     staged = stage / "knowledge"
     try:
@@ -1541,9 +1778,6 @@ def schema_findings(root: Path, files: dict) -> tuple:
         return [], note
     out = (done.stdout + done.stderr).replace(str(staged), ".lokf/knowledge")
     lines = [shown(line) for line in out.splitlines() if line.strip()]
-    if quoting and not any(line.startswith(FAILING) for line in lines) and "--check-excerpts" in out:
-        return ["schema: the toolkit in .lokf/.venv does not take --check-excerpts, so it is older than lokf 0.9.0, "
-                "whose schema first holds `excerpt`; raise the floor in .lokf/pyproject.toml and run uv sync, or leave the excerpt out"], ""
     if not any(line.startswith(FAILING) for line in lines):
         return [], f"schema not checked: lokf validate could not run ({lines[0][:200] if lines else f'exit {done.returncode}'})"
     # The validator echoes a rejected concept whole on one line, and gives the
@@ -1736,6 +1970,16 @@ def main(argv: list[str]) -> int:
                     if file.exists():
                         file.unlink()
                     print(f"deleted {rel}")
+                    # A folder left with no file goes too, and each folder
+                    # above it that this leaves empty. rmdir removes an empty
+                    # folder alone, and the bundle's own folder stays.
+                    folder = file.parent
+                    while folder != bundle.knowledge and bundle.knowledge in folder.parents:
+                        try:
+                            folder.rmdir()
+                        except OSError:
+                            break
+                        folder = folder.parent
                 else:
                     os.replace(staged.pop(file), file)
                     print(f"wrote {rel}")
@@ -1753,6 +1997,8 @@ def main(argv: list[str]) -> int:
         print(f"hand-off for the reviewer, {len(handoff)} line(s):")
         for line in handoff:
             print(f"  {line}")
+    for line in bundle.uncompared:
+        print(line)
     if bundle.demoted:
         print(f"confirmed by a person, and edited {'by this patch' if a.dry_run else 'here'}: {', '.join(bundle.demoted)}; each reads as edited since that confirmation until the curator looks again")
     if not a.dry_run:

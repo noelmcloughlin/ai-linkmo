@@ -21,7 +21,7 @@
   --raise: light-dark(#fff, hsl(45 8% 19%)); --scrim: light-dark(rgb(38 33 22 / .4), rgb(0 0 0 / .6));
   /* A link is a blue quieter than the trust blue. The brand is the walnut of a display case, for what the reader is on and the one main button. */
   --accent: light-dark(#2b5c8c, #9dbcdc); --brand: light-dark(hsl(32 28% 27%), hsl(38 38% 74%)); --tint: color-mix(in srgb, var(--brand) 14%, transparent);
-  /* The knowledge bundle's own colour, a mulberry no trust label uses. Its part of the navigation, its door and its pages take it in place of the walnut. */
+  /* The knowledge bundle's own colour, a mulberry no trust label uses. Its part of the navigation and its pages take it in place of the walnut. */
   --bundle: light-dark(hsl(322 32% 30%), hsl(322 38% 80%));
   --person-fg: light-dark(#0c447c, #93c0f2); --person-bg: light-dark(#e6f1fb, #142639);
   --edited-fg: light-dark(#7a4e0b, #e4bd6e); --edited-bg: light-dark(#fbe7c9, #3a2c10);
@@ -43,7 +43,7 @@
 :root[data-size="large"] { font-size: 112.5%; }
 :root[data-size="larger"] { font-size: 125%; }
 * { box-sizing: border-box; }
-[data-part="bundle"]:is(.section, .door), body[data-part="bundle"] :is(.top, main, .aside) { --brand: var(--bundle); --tint: color-mix(in srgb, var(--bundle) 14%, transparent); }
+.section[data-part="bundle"], body[data-part="bundle"] :is(.top, main, .aside) { --brand: var(--bundle); --tint: color-mix(in srgb, var(--bundle) 14%, transparent); }
 body { margin: 0; background: var(--bg); color: var(--fg); font: 1rem/1.6 var(--sans); overflow-wrap: break-word; }
 /* A link's underline is fainter than its words until the pointer or the focus is on it. */
 a { color: var(--accent); text-underline-offset: .15em; text-decoration-thickness: 1px; text-decoration-color: color-mix(in srgb, currentColor 45%, transparent); }
@@ -60,10 +60,16 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .eyebrow { margin: 0 0 .3rem; color: var(--muted); font-size: .8rem; letter-spacing: .08em; text-transform: uppercase; }
 .eyebrow a { color: inherit; }
 
-/* The header: the brand, the search box, the Display menu and two links. */
+/* The header: the brand, the search box, the Display menu and two links. Each of the three is drawn as a sign. */
 .top { position: sticky; top: 0; z-index: 10; display: flex; gap: .75rem; align-items: center; min-height: var(--top); padding: .4rem 1rem; background: var(--panel); border-bottom: 3px solid var(--brand); }
 .brand { display: flex; gap: .5rem; align-items: center; margin-right: auto; font: 600 1.1rem var(--serif); color: var(--fg); text-decoration: none; }
-.top__button { padding: .35rem .6rem; border: 1px solid var(--rule); border-radius: 6px; background: var(--card); color: var(--fg); font-size: .9rem; text-decoration: none; white-space: nowrap; }
+/* A sign is a small drawing in a tile, as a part of the navigation has, over its word in capitals. The Display sign's tile is filled while its menu is open, as an open part's is. */
+.top__button { display: inline-grid; justify-items: center; gap: .2rem; padding: 0 .1rem; border: 0; background: none; color: var(--muted); font: 600 .7rem/1 var(--sans); letter-spacing: .08em; text-transform: uppercase; text-decoration: none; white-space: nowrap; }
+.top__button[hidden] { display: none; }
+.top__button .icon { box-sizing: content-box; padding: .3rem; border: 1px solid var(--line); border-radius: 7px; background: var(--card); color: var(--brand); }
+.top__button:is(:hover, :focus-visible) { color: var(--fg); }
+.top__button:is(:hover, :focus-visible) .icon { border-color: var(--brand); }
+.top__button:has(+ :popover-open) .icon { background: var(--brand); border-color: var(--brand); color: var(--bg); }
 .top__menu, .sidebar__close { display: none; }
 #search { position: relative; width: 14rem; --pagefind-ui-scale: .7; --pagefind-ui-primary: var(--accent); --pagefind-ui-text: var(--fg); --pagefind-ui-background: var(--raise); --pagefind-ui-border: var(--rule); --pagefind-ui-tag: var(--panel); --pagefind-ui-border-width: 1px; --pagefind-ui-font: var(--sans); }
 #search .pagefind-ui__search-input::placeholder { color: var(--muted); opacity: 1; }
@@ -94,7 +100,7 @@ main { min-width: 0; padding: 1.5rem 0 4rem; }
 .sidebar ul { list-style: none; margin: 0 0 .3rem; padding: 0; }
 .sidebar li a, .sidebar summary { display: block; padding: .28rem .5rem; border-radius: 6px; color: var(--fg); text-decoration: none; }
 .sidebar :is(li a, summary, .section--link):hover { background: color-mix(in srgb, var(--fg) 8%, transparent); }
-.sidebar .nav-graph a { display: flex; gap: .45rem; align-items: center; margin: .15rem 0; background: color-mix(in srgb, var(--brand) 9%, transparent); color: var(--brand); font-weight: 600; }
+.sidebar :is(.nav-start, .nav-graph) a { display: flex; gap: .45rem; align-items: center; margin: .15rem 0; background: color-mix(in srgb, var(--brand) 9%, transparent); color: var(--brand); font-weight: 600; }
 .sidebar a[aria-current] { background: var(--tint); box-shadow: inset 3px 0 var(--brand); font-weight: 600; }
 .sidebar summary { font-weight: 600; cursor: pointer; list-style: none; }
 .sidebar summary::-webkit-details-marker { display: none; }
@@ -106,9 +112,13 @@ main { min-width: 0; padding: 1.5rem 0 4rem; }
 .section { margin-bottom: .4rem; border: 1px solid transparent; border-radius: 10px; }
 .section[open] { padding: 0 .35rem .45rem; background: var(--panel); border-color: var(--line); }
 .sidebar :is(.section > summary, .section--link) { display: flex; gap: .6rem; align-items: center; padding: .4rem .45rem; border-radius: 9px; font: 600 1.04rem var(--serif); color: var(--fg); text-decoration: none; }
+/* A part's heading: its icon, its name and a mark that says whether it is open. Closed, it says under its name what the part holds. Open, its lines show that, and the page says it above its title. */
+.sidebar .section > summary { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: .1rem .6rem; }
+.section__lead { grid-column: 2 / -1; color: var(--muted); font: 400 .8rem/1.4 var(--sans); }
+.section[open] .section__lead { display: none; }
 .section[open] > summary { margin: 0 -.35rem .25rem; }
 .sidebar .section:is([open], :not([open])) > summary::before { content: none; }
-.sidebar .section > summary::after { content: ""; width: .45rem; height: .45rem; margin: 0 .3rem 0 auto; border: solid var(--muted); border-width: 0 2px 2px 0; transform: rotate(-45deg); }
+.sidebar .section > summary::after { content: ""; grid-area: 1 / 3; width: .45rem; height: .45rem; margin: 0 .3rem 0 auto; border: solid var(--muted); border-width: 0 2px 2px 0; transform: rotate(-45deg); }
 .sidebar .section[open] > summary::after { transform: rotate(45deg); }
 .section .icon, .section--link .icon { box-sizing: content-box; padding: .3rem; border: 1px solid var(--line); border-radius: 7px; background: var(--card); color: var(--brand); }
 .section[open] > summary .icon { background: var(--brand); border-color: var(--brand); color: var(--bg); }
@@ -133,11 +143,12 @@ main { min-width: 0; padding: 1.5rem 0 4rem; }
 /* The page's own words. They keep to a line a reader can follow. A table, a diagram, long code and the home page's lead may run wider. */
 .prose { max-width: 62rem; }
 .prose > * { max-width: 46rem; }
-.prose > :is(table, .diagram, .hero, .doors), .prose.wide > * { max-width: none; }
+.prose > :is(table, .diagram, .hero), .prose.wide > * { max-width: none; }
 .prose > .highlight { width: fit-content; min-width: min(46rem, 100%); max-width: 100%; }
 /* Above everything: the part of the site the page is in, drawn as that part's heading is in the navigation. */
 .wing { display: flex; flex-wrap: wrap; gap: .1rem .6rem; align-items: center; max-width: 46rem; margin: 0 0 1rem; color: var(--muted); font-size: .88rem; }
-.wing .icon, .door__title .icon { box-sizing: content-box; padding: .28rem; border-radius: 7px; background: var(--brand); color: var(--bg); }
+/* The part's icon is drawn only on a narrow screen. On a wide one the navigation's open heading, beside this line, already shows it. */
+.wing .icon { display: none; box-sizing: content-box; padding: .28rem; border-radius: 7px; background: var(--brand); color: var(--bg); }
 .wing :is(a, .wing__name) { color: var(--brand); font: 600 1rem var(--serif); text-decoration: none; }
 .wing a:is(:hover, :focus-visible) { text-decoration: underline; }
 /* Above the words: the page's reading levels, and its sections, closed until the reader asks for them. */
@@ -158,6 +169,8 @@ main { min-width: 0; padding: 1.5rem 0 4rem; }
 .prose h2 { margin-top: 2.2rem; padding-bottom: .2rem; border-bottom: 1px solid var(--line); }
 .prose h2 a { color: inherit; text-decoration: none; }
 .prose img { max-width: 100%; height: auto; }
+/* A figure the page floats right, such as a README's logo, ends where the words do, not at the wider edge a table may reach. */
+.prose > picture > img[align="right"], .prose > img[align="right"] { margin-right: max(0px, 100% - 46rem); }
 .prose pre { position: relative; overflow: auto; padding: .8rem 1rem; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); font-size: .88rem; }
 .prose :not(pre) > code { padding: .1em .3em; border-radius: 4px; background: var(--panel); font-size: .9em; }
 .prose table { display: block; overflow-x: auto; border-collapse: collapse; }
@@ -172,22 +185,13 @@ pre:hover .copy, .diagram:hover .enlarge, :is(.copy, .enlarge):focus-visible { o
 .alert { margin: 1rem 0; padding: .4rem 1rem; border-left: 4px solid var(--accent); border-radius: 0 6px 6px 0; background: var(--panel); }
 .alert__title { margin: .3rem 0; font-weight: 600; }
 .alert--warning, .alert--caution { border-color: var(--chart-edited); }
-/* A door's buttons, as near equal in width as the longest label allows, wrapping on a narrow screen. */
-.actions { display: flex; flex-wrap: wrap; gap: .6rem; margin: 0 0 1.5rem; }
-.actions > .button { flex: 1 1 0; max-width: 12rem; }
-.button { padding: .45rem .6rem; border: 1px solid var(--brand); border-radius: 999px; background: var(--brand); color: var(--bg); text-align: center; text-decoration: none; font-weight: 600; white-space: nowrap; }
-.button--secondary { background: none; color: var(--brand); }
-/* The home page's two doors, side by side, or one under the other on a narrow screen. Each has its part's colour along its top, and its buttons along its foot. */
-.doors { container-type: inline-size; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(20rem, 100%), 1fr)); gap: 1rem; margin: 0 0 2.2rem; }
-.door { display: flex; flex-direction: column; padding: 1rem 1.2rem 1.1rem; border: 1px solid var(--line); border-top: 4px solid var(--brand); border-radius: 10px; background: var(--card); box-shadow: 0 6px 18px -12px #0006; }
-.door__title { display: flex; gap: .6rem; align-items: center; margin: 0; color: var(--brand); font: 600 1.35rem/1.2 var(--serif); }
-.door__lead { margin: .5rem 0 .8rem; color: var(--muted); }
-.door .ladder { margin: 0 0 .5rem; }
-.door__states { display: flex; flex-wrap: wrap; gap: .1rem 1rem; margin: 0 0 .9rem; padding: 0; list-style: none; color: var(--muted); font-size: .85rem; }
-.door__states b { color: var(--fg); }
-.door .actions { margin: auto 0 0; font-size: .95rem; }
-/* Two doors side by side need 41rem. Where they stand one under the other, as on a phone, they drop their leads, so the README's title is still on the first screen. */
-@container (width < 41rem) { .door__lead { display: none; } }
+/* The data page's buttons for each database. Browse the tables leads, and a smaller Download sits beside the file's name and size. Each is as wide as its words, and one too wide for the screen takes a line of its own and wraps its words inside. */
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem .8rem; margin: 0 0 1.5rem; }
+.actions > .button { display: inline-flex; gap: .45rem; align-items: center; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+.button { padding: .55rem 1.35rem; border: 1px solid var(--brand); border-radius: 999px; background: var(--brand); color: var(--bg); text-align: center; text-decoration: none; font-weight: 600; white-space: nowrap; }
+/* The second button is smaller, and shaded with the tint the navigation's current page has. */
+.button--secondary { padding: .3rem .95rem; border-color: transparent; background: var(--tint); color: var(--brand); font-size: .875rem; }
+.button--secondary:is(:hover, :focus-visible) { border-color: var(--brand); }
 /* A figure or a diagram at full size, over the dimmed page. It takes the window, and Escape or Close puts it away. */
 .figure { cursor: zoom-in; }
 /* A diagram's Enlarge button sits in its corner, as a code block's Copy button does. */
@@ -210,18 +214,23 @@ pre:hover .copy, .diagram:hover .enlarge, :is(.copy, .enlarge):focus-visible { o
 .pager .muted { display: block; }
 .prose details > summary { color: var(--muted); cursor: pointer; }
 
-/* The home page's lead when the repository holds a schema: the schema on exhibit, with a plaque for each of its first classes. Its title takes the walnut of the case, so it never reads as the page's own heading below it. */
-.hero { margin: 0 0 2.2rem; padding: 1.3rem 1.5rem 1.5rem; border: 1px solid var(--line); border-top: 4px solid var(--brand); border-radius: 10px; background: var(--card); box-shadow: 0 6px 18px -12px #0006; }
+/* The home page's lead when the repository holds a schema: the schema on exhibit, with how many elements of each kind it has, each count a link to that kind's page. Its title takes the walnut of the case, so it never reads as the page's own heading below it. Its first line folds the rest away, with the mark a part of the navigation has. */
+.hero { margin: 0 0 2.2rem; padding: 1.3rem 1.5rem 1.4rem; border: 1px solid var(--line); border-top: 4px solid var(--brand); border-radius: 10px; background: var(--card); box-shadow: 0 6px 18px -12px #0006; }
+.hero:not([open]) { padding-block: .8rem; }
+.hero > summary { display: flex; gap: 1rem; justify-content: space-between; align-items: center; list-style: none; }
+.hero:not([open]) > summary { margin: 0; }
+.hero > summary::-webkit-details-marker { display: none; }
+.hero > summary::after { content: ""; flex: none; width: .45rem; height: .45rem; margin-right: .2rem; border: solid var(--muted); border-width: 0 2px 2px 0; transform: rotate(-45deg); }
+.hero[open] > summary::after { transform: rotate(45deg); }
 .hero__title { margin: 0; font: 600 1.9rem/1.2 var(--serif); text-wrap: balance; }
 .hero__title a { color: var(--brand); text-decoration: none; }
 .hero__lead { margin: .5rem 0 0; color: var(--muted); font-size: 1.05rem; }
-.hero__counts { display: flex; flex-wrap: wrap; gap: .2rem 1.8rem; margin: 1rem 0 .8rem; padding: 0; list-style: none; color: var(--muted); }
-.hero__counts b { margin-right: .35rem; color: var(--fg); font: 600 1.5rem var(--serif); }
-.plaques { display: grid; grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr)); gap: .6rem; margin: 0; padding: 0; list-style: none; }
-.plaques a { display: block; height: 100%; padding: .5rem .7rem; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); text-decoration: none; }
-.plaques a:is(:hover, :focus-visible) { border-color: var(--brand); }
-.plaques code { padding: 0; background: none; font-size: .95rem; font-weight: 600; }
-.plaques span { display: block; color: var(--muted); font-size: .85rem; line-height: 1.4; }
+.hero__counts { display: flex; flex-wrap: wrap; gap: .2rem 1.8rem; margin: 1rem 0 0; padding: 0; list-style: none; }
+/* A count is its number, then its kind, which alone is underlined. */
+.hero__counts a { color: var(--muted); text-decoration: none; }
+.hero__counts b { margin-right: .15rem; color: var(--fg); font: 600 1.5rem var(--serif); }
+.hero__counts span { text-decoration: underline; text-decoration-thickness: 1px; text-decoration-color: color-mix(in srgb, currentColor 45%, transparent); }
+.hero__counts a:is(:hover, :focus-visible) :is(b, span) { color: var(--brand); text-decoration-color: currentColor; }
 
 /* What a link to a concept shows on hover or focus: its trust label and definition. */
 a[data-preview] { position: relative; }
@@ -346,6 +355,65 @@ a[data-preview]:is(:hover, :focus-visible)::after { content: attr(data-preview) 
 :is(.graph:fullscreen, .graph--fill) .graph__body { height: auto; }
 
 /*
+  A database's page. What browse.js draws may run as wide as the page, past
+  the line the words above it keep to: the tables, a table's rows, one row,
+  or the box for SQL. Rows are a table in a region that scrolls sideways.
+  Its words keep to a reader's line, as the page's own do.
+*/
+.prose:has(> .browse), .prose > .browse { max-width: none; }
+.browse { margin-top: 1.5rem; }
+.browse__top, .browse__bar { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+.browse__top { min-height: 2rem; margin-bottom: 1.2rem; }
+.browse__bar { margin: .6rem 0; }
+.browse__bar > p, .browse__status { margin: 0; }
+/* The release of SQLite that runs the page, at the toolbar's far end. */
+.browse__engine { margin: 0 0 0 auto; font-size: .9rem; }
+.browse :is(input, select, textarea, button) { padding: .3rem .65rem; border: 1px solid var(--rule); border-radius: 6px; background: var(--card); color: var(--fg); font: inherit; font-size: .9rem; }
+.browse input[type="search"] { width: 18rem; max-width: 100%; }
+.browse textarea { display: block; width: 100%; font-family: var(--mono); }
+.browse progress { appearance: none; width: 12rem; height: .5rem; border: 0; border-radius: 999px; background: var(--panel); overflow: hidden; }
+.browse progress::-webkit-progress-bar { background: var(--panel); }
+.browse progress::-webkit-progress-value { background: var(--brand); }
+.browse progress::-moz-progress-bar { background: var(--brand); }
+.browse__stage > * { max-width: 46rem; }
+.browse__stage > :is(.browse__scroll, .browse__facets, .browse__tables, details) { max-width: none; }
+/* A view's heading takes the focus when the view changes, and shows no ring for it. */
+.browse h2 { margin-top: 0; padding: 0; border: 0; }
+.browse h2:focus { outline: none; }
+.browse h3 { margin: 1.4rem 0 .3rem; font-size: 1rem; }
+.browse details { margin: .3rem 0; }
+.browse__tables { margin: .6rem 0 1.2rem; padding: 0; list-style: none; }
+.browse__tables li { padding: .35rem 0; border-top: 1px dotted var(--line); }
+.browse__tables p { max-width: 46rem; margin: 0; }
+.browse__chips { display: flex; flex-wrap: wrap; gap: .4rem; margin: .8rem 0; padding: 0; list-style: none; }
+.browse__chips .chip { max-width: 100%; border-radius: 1.2em; overflow-wrap: anywhere; color: var(--fg); }
+.browse__chips a, .browse__facets h3 a { padding: 0 .2rem; font-weight: 600; text-decoration: none; }
+/* The counts of a column's values: each value, then how many rows hold it, in as many columns as the page has room for. */
+.browse__facets { margin: .8rem 0; padding: .7rem 1rem; border: 1px solid var(--line); border-radius: 8px; background: var(--card); font-size: .9rem; }
+.browse__facets > div + div { margin-top: .8rem; }
+.browse__facets h3 { margin: 0 0 .2rem; }
+.browse__facets :is(ul, p) { margin: 0; padding: 0; list-style: none; }
+.browse__facets ul { columns: 16rem; column-gap: 2.5rem; }
+/* A value's line is tall enough for a finger. */
+.browse__facets li { display: flex; gap: .6rem; justify-content: space-between; padding: .1rem 0; break-inside: avoid; overflow-wrap: anywhere; }
+.browse__facets .count { flex: none; }
+.browse__scroll { overflow-x: auto; margin: .6rem 0 1rem; border: 1px solid var(--line); border-radius: 8px; background: var(--card); }
+.browse__scroll table { display: table; width: 100%; font-size: .88rem; }
+/* A cell keeps to one line, so a key or a number never breaks, but for a long value, which wraps in a column a reader can follow. */
+.browse__scroll :is(th, td) { border-width: 0 0 1px; white-space: nowrap; }
+.browse__scroll .wide { min-width: 18rem; max-width: 30rem; white-space: normal; }
+.browse__scroll tr:last-child td { border-bottom: 0; }
+.browse__scroll th a { display: block; color: inherit; text-decoration: none; }
+.browse__scroll th[aria-sort="ascending"] a::after { content: " \25B2" / ""; }
+.browse__scroll th[aria-sort="descending"] a::after { content: " \25BC" / ""; }
+.browse__scroll .num { text-align: right; font-variant-numeric: tabular-nums; }
+/* One row, and a table's columns: a name, then what it holds. A value keeps its own line breaks. */
+.browse__row, .browse__columns { display: grid; grid-template-columns: minmax(8rem, max-content) minmax(0, 1fr); gap: .35rem 1.2rem; margin: .6rem 0; }
+.browse__row dt, .browse__columns dt { font-weight: 600; overflow-wrap: anywhere; }
+.browse__row dd, .browse__columns dd { margin: 0; overflow-wrap: anywhere; }
+.browse__row dd { white-space: pre-wrap; }
+
+/*
   Narrower screens: first a concept's neighbours move under its words, then
   the navigation becomes a menu the header opens. A media query's rem is the
   browser's own 16px, whatever the Text size, so each width is one that still
@@ -360,7 +428,7 @@ a[data-preview]:is(:hover, :focus-visible)::after { content: attr(data-preview) 
   .layout { display: block; }
   .top { flex-wrap: wrap; }
   .brand { flex: 1; min-width: 0; font-size: 1rem; }
-  .top__menu { display: inline-block; }
+  .top__menu { display: inline-grid; }
   .top__github { display: none; }
   #search { order: 5; width: 100%; }
   .sidebar { display: none; }
@@ -368,6 +436,7 @@ a[data-preview]:is(:hover, :focus-visible)::after { content: attr(data-preview) 
   .sidebar:target { display: block; position: fixed; inset: 0; z-index: 15; align-self: stretch; max-height: none; padding: 1rem; background: var(--bg); }
   .sidebar:target .sidebar__close { display: block; margin-bottom: .8rem; }
   .sidebar a.section--repo { display: flex; }
+  .wing .icon { display: block; }
   .bar { grid-template-columns: 1fr 2.5rem; } .bar__track { grid-column: 1 / -1; grid-row: 2; }
   .card dl { grid-template-columns: minmax(0, 1fr); } .card__more > dl > dd { padding-top: 0; border-top: 0; }
   .hero { padding: 1rem; }
@@ -377,7 +446,8 @@ a[data-preview]:is(:hover, :focus-visible)::after { content: attr(data-preview) 
   :is(.graph:fullscreen, .graph--fill) .graph__canvas { height: 100%; }
   .graph__bar input { flex: 1; min-width: 8rem; }
   .graph__detail { inset: auto .4rem .4rem; width: auto; max-height: 55%; }
+  .browse__row, .browse__columns { grid-template-columns: minmax(0, 1fr); gap: 0; } :is(.browse__row, .browse__columns) dd { margin-bottom: .5rem; }
 }
 @media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
 @media (forced-colors: active) { .dot, .label, .chip, .card, .seg > * { forced-color-adjust: auto; border: 1px solid CanvasText; } .seg > :is(:has(:checked), [aria-current]) { background: Highlight; color: HighlightText; } }
-@media print { .top, .sidebar, .aside, .tools, .pager, .copy, .enlarge, .edit, .skip, .wing, .doors { display: none !important; } .layout { display: block; } .card__more > dl { display: grid; } }
+@media print { .top, .sidebar, .aside, .tools, .pager, .copy, .enlarge, .edit, .skip, .wing { display: none !important; } .layout { display: block; } .card__more > dl { display: grid; } }

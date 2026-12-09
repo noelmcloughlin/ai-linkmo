@@ -134,6 +134,46 @@ if [ -d "$bundle" ]; then
   [ "$bom_files" -gt 0 ] && warn endings "$bom_files file(s) start with a byte order mark - conventions rule 9 reports them"
 fi
 
+# ---- a revision that history no longer holds --------------------------------
+# A rebase, an amend or a squash replaces commits, and a `revision` that
+# named one then names nothing: the gate's rule 6 refuses it. Only the
+# frontmatter is read, and a shallow clone, which holds no history to ask, is
+# left to the conventions script.
+if [ -d "$bundle" ] && [ "$ingit" = 1 ] && [ "$(git -C "$root" rev-parse --is-shallow-repository 2>/dev/null)" != true ] && git -C "$root" rev-parse -q --verify HEAD >/dev/null 2>&1; then
+  pins="$(find "$bundle/" -name '*.md' -not -path '*/.obsidian/*' -exec awk '
+    FNR == 1 { front = ($0 == "---"); next }
+    front && $0 == "---" { front = 0 }
+    front && /^[ \t-]*revision:[ \t]*"?[0-9a-f]+"?[ \t]*$/ {
+      v = $0; sub(/^[ \t-]*revision:[ \t]*"?/, "", v); sub(/"?[ \t]*$/, "", v)
+      if (length(v) >= 7 && length(v) <= 40) print v
+    }' {} + 2>/dev/null | sort -u)"
+  if [ -n "$pins" ]; then
+    # One read of the history and one of the objects, however many pins.
+    lost="$( { git -C "$root" rev-list HEAD 2>/dev/null | sed 's/^/H /'
+               printf '%s\n' "$pins" | sed 's/$/^{commit}/' | git -C "$root" cat-file --batch-check 2>/dev/null | sed 's/^/C /'
+             } | awk '$1 == "H" { held[$2] = 1; next } { n++; if ($3 != "commit" || !($2 in held)) print n }')"
+    if [ -n "$lost" ]; then
+      names="$(printf '%s\n' "$pins" | awk -v lost="$lost" 'BEGIN { split(lost, at, "\n"); for (i in at) want[at[i]] = 1 } NR in want { if (++shown <= 3) out = out (out == "" ? "" : ", ") substr($0, 1, 10) } END { print out }')"
+      count="$(printf '%s\n' "$lost" | wc -l | tr -d ' ')"
+      warn revisions "$count revision value(s) name a commit that is not in the history of HEAD ($names$([ "$count" -gt 3 ] && printf ', ...')), as after a rebase, an amend or a squash - the gate refuses each; knowledge-conventions.sh names the concepts, and ktl-librarian repins them (references/gate.md in ktl-sidecar)"
+    fi
+  fi
+fi
+
+# ---- the rules of this repository for a commit ------------------------------
+# Its AI covenant, its contributing guide and its instructions to agents say
+# how a commit is made here and whether one may name an AI. A session reads
+# them before its first commit, since its own tool may add a line to each.
+rules=""; trailers=""
+for f in AI_COVENANT.md CONTRIBUTING.md .github/CONTRIBUTING.md docs/CONTRIBUTING.md AGENTS.md CLAUDE.md GEMINI.md .github/copilot-instructions.md; do
+  [ -f "$root/$f" ] || continue
+  rules="${rules}${rules:+, }$f"
+  if grep -qiE 'co-authored-by|generated with' "$root/$f" 2>/dev/null; then trailers="${trailers}${trailers:+, }$f"; fi
+done
+if [ -n "$rules" ]; then
+  info rules "$rules: the rules of this repository for a commit - read them before the first commit${trailers:+; a co-author trailer or a line a tool adds is spoken of in $trailers}. Where they and what your session adds to a commit disagree, make no commit: stop, and ask the person to commit"
+fi
+
 # ---- identity and signing --------------------------------------------------
 id=""
 if have gh; then
@@ -243,11 +283,6 @@ if have uv; then
   else
     info toolkit "uv $(uv --version 2>/dev/null | sed 's/^uv //') present; no .lokf/pyproject.toml yet"
   fi
-  # The recipes pass --check-excerpts, and --schema to convert and serve,
-  # which lokf 0.8.0 does not take.
-  case "${floor:-}" in
-    0.[0-8]|0.[0-8].*) warn toolkit "the floor is >=$floor and the justfile's recipes need lokf 0.9.0 - raise it to \"lokf[build,shacl]>=0.10.0\" in .lokf/pyproject.toml and run uv lock there" ;;
-  esac
   # The gate's recipe checks LOKF's SHACL shapes only where uv.lock holds
   # lokf's shacl extra.
   if [ -f "$root/.lokf/uv.lock" ] && ! grep -qx 'name = "pyshacl"' "$root/.lokf/uv.lock"; then

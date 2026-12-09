@@ -11,7 +11,7 @@
 {{ end -}}
 - [Every concept in one file]({{ "llms-full.txt" | absURL }})
 {{- with site.GetPage "/browse" }}
-- [Browse the data]({{ .Permalink }}): the repository's data as {{ .Params.which }}, to open in Datasette Lite or download{{ end }}
+- [Browse the data]({{ .Permalink }}): the repository's data as {{ .Params.which }}, each with a page that shows its tables and a link that downloads it{{ end }}
 
 {{ with partialCached "schema-file.html" "schema-file" -}}
 ## The schema

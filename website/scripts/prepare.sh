@@ -2,9 +2,9 @@
 # Writes what Hugo cannot work out for itself into generated/, which is never
 # committed: the four files `lokf export` writes, the pages gen-doc writes for
 # a LinkML schema, and the trust labels and health line knowledge-report.sh
-# prints. It also writes the repository's tags, and the data when site.toml
-# names it. Hugo reads everything else from the repository through the mounts
-# in hugo.toml.
+# prints. It also writes the repository's tags, and the data as SQLite
+# databases. Hugo reads everything else from the repository through the
+# mounts in hugo.toml.
 #
 # Any step that fails stops the build: a site with no labels would show every
 # concept as unchecked.
@@ -101,6 +101,8 @@ PY
 # site.toml's schema is a path from the root, or pkg:<package>/<path> for a
 # schema inside a package that the environment of the uv project
 # schemaProject names holds. The package is found, never imported.
+# shown is the schema's file when the repository holds it.
+shown=
 named=$(value schema)
 if [ -n "$named" ]; then
   case "$named" in
@@ -113,7 +115,7 @@ spec = importlib.util.find_spec(package)
 if spec is None or not spec.submodule_search_locations:
     sys.exit(f"prepare.sh: site.toml names the schema {sys.argv[1]}, and the environment of {sys.argv[2]} holds no package {package}")
 print(pathlib.Path(list(spec.submodule_search_locations)[0], inner))' "$named" "${project:-the root}") ;;
-    *) model="$root/$named" ;;
+    *) model="$root/$named"; shown=$model ;;
   esac
   [ -f "$model" ] || { echo "prepare.sh: site.toml names the schema $named, which is no file" >&2; exit 1; }
   gendoc "$model"
@@ -124,6 +126,7 @@ for model in ${linkml:+"$root/$linkml"/src/*/schema/*.yaml} "$root"/src/*/schema
   name=$(basename "$model" .yaml)
   [ -f "$model" ] && [ "$(basename "${model%/schema/*}")" = "$name" ] || continue
   gendoc "$model"
+  shown=$model
   echo "${model#"$root/"}" >"$out/schema/source.txt"
 done
 
@@ -151,29 +154,63 @@ if [ ! -d "$out/schema" ]; then
   fi
 fi
 
-# The data, when site.toml names its folder: each SQLite database in it,
-# served under browse/, and its Datasette metadata as metadata.json without
-# the plugins' settings, which Datasette Lite never runs and which can hold a
-# credential. site.toml's browseBuild command writes the data when the folder
-# holds no database. Nothing else in the folder is served.
-browse=$(value browse)
-if [ -n "$browse" ]; then
-  build=$(value browseBuild)
-  databases() { find "$root/$browse" -maxdepth 1 -type f \( -name '*.sqlite' -o -name '*.sqlite3' -o -name '*.db' \) 2>/dev/null; }
-  if [ -z "$(databases)" ]; then
-    [ -n "$build" ] || { echo "prepare.sh: site.toml's browse names $browse, which holds no database, and no browseBuild writes it" >&2; exit 1; }
-    echo "prepare.sh: building $browse with \`$build\`"
-    (cd "$root" && bash -c "$build")
-    [ -n "$(databases)" ] || { echo "prepare.sh: \`$build\` ran, but $browse still holds no database; set browse to the folder it writes" >&2; exit 1; }
+# The data, served under browse/ as SQLite databases, each with a page that
+# shows its tables. site.toml's browse names a folder of databases, and its
+# browseBuild command writes them when the folder holds none. With no browse,
+# the databases are those directly in data/, and data-db.py makes one more of
+# the files of each folder of data/. Whatever browse names, data-db.py makes
+# a database of the examples and one of the counter-examples of the schema
+# shown, where a LinkML project of the repository holds it. `browse = "none"`
+# serves no data. The databases' Datasette metadata is served as
+# metadata.json without the plugins' settings, which no page reads and which
+# can hold a credential. Nothing else in a folder is served.
+browse=$(value browse); browse=${browse%/}
+build=$(value browseBuild)
+if [ "$browse" != none ]; then
+  databases() { find "$root/$1" -maxdepth 1 -type f \( -name '*.sqlite' -o -name '*.sqlite3' -o -name '*.db' \) 2>/dev/null; }
+  folder=$browse
+  if [ -n "$browse" ]; then
+    if [ -z "$(databases "$browse")" ]; then
+      [ -n "$build" ] || { echo "prepare.sh: site.toml's browse names $browse, which holds no database, and no browseBuild writes it" >&2; exit 1; }
+      echo "prepare.sh: building $browse with \`$build\`"
+      (cd "$root" && bash -c "$build")
+      [ -n "$(databases "$browse")" ] || { echo "prepare.sh: \`$build\` ran, but $browse still holds no database; set browse to the folder it writes" >&2; exit 1; }
+    fi
+  elif [ -n "$(databases data)" ]; then
+    folder=data
   fi
-  mkdir -p "$out/browse"
-  "${lokf[@]}" python - "$root/$browse" "$out" "$build" <<'PY'
-import json, shutil, sys
+  # The folders data-db.py reads: data/, and the tests/data of the LinkML
+  # project the schema shown is in, the one that holds src/<name>/schema/.
+  made="$out/browse-made"
+  sources=()
+  if [ -n "$shown" ]; then
+    if [ -z "$browse" ] && [ -d "$root/data" ]; then sources+=("data=data"); fi
+    case "$shown" in
+      */src/*/schema/*.yaml)
+        tests="${shown%/src/*/schema/*.yaml}/tests/data"
+        tests=${tests#"$root/"}
+        if [ -d "$root/$tests/valid" ]; then sources+=("examples=$tests/valid"); fi
+        if [ -d "$root/$tests/invalid" ]; then sources+=("counter-examples=$tests/invalid"); fi ;;
+    esac
+  fi
+  # A database the site makes by itself is an extra: when data-db.py stops,
+  # the site is built without it.
+  if [ ${#sources[@]} -gt 0 ]; then
+    "${lokf[@]}" python -I "$here/scripts/data-db.py" "$shown" "$root" "$made" "$repo_url/tree/$ref" "${sources[@]}" ||
+      { echo "prepare.sh: data-db.py stopped, so the site serves no database of the schema's examples or of the files in data/" >&2; rm -rf "$made"; }
+  fi
+  if [ -n "$folder" ] || [ -f "$made/listing.json" ]; then
+    mkdir -p "$out/browse"
+    "${lokf[@]}" python - "$root" "$folder" "$out" "$build" "$made" <<'PY'
+import json, re, shutil, sqlite3, sys
 from pathlib import Path
+from urllib.parse import quote
 import yaml
 
-folder, out, build = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
-names = sorted(p.name for p in folder.iterdir() if p.is_file())
+root, named, out, build, made = Path(sys.argv[1]), sys.argv[2], Path(sys.argv[3]), sys.argv[4], Path(sys.argv[5])
+# The repository's own databases, copied as they are.
+folder = root / named
+names = sorted(p.name for p in folder.iterdir() if p.is_file()) if named else []
 files = [n for n in names if n.endswith((".sqlite", ".sqlite3", ".db"))]
 for name in files:
     for journal in (f"{name}-wal", f"{name}-journal"):
@@ -194,16 +231,61 @@ if found:
         for db in metadata["databases"].values():
             if isinstance(db, dict) and isinstance(db.get("tables"), dict):
                 db["tables"] = {name: bare(table) for name, table in db["tables"].items()}
+# The databases data-db.py made, each with the metadata it wrote. One the
+# repository's own folder already names is left out.
+listing = json.loads((made / "listing.json").read_text(encoding="utf-8")) if (made / "listing.json").is_file() else {}
+mine = {name.rsplit(".", 1)[0].lower() for name in files}
+extra = []
+for entry in listing.get("databases", []):
+    if entry["name"].lower() in mine:
+        print(f"prepare.sh: {named} holds a database named {entry['name']}, so the site does not make its own of {entry['source']}", file=sys.stderr)
+        continue
+    shutil.move(made / entry["file"], out / "browse" / entry["file"])
+    extra.append(entry)
+if extra:
+    metadata = metadata if isinstance(metadata, dict) else {}
+    held = metadata.get("databases")
+    metadata["databases"] = {**(held if isinstance(held, dict) else {}), **{entry["name"]: listing["metadata"][entry["name"]] for entry in extra}}
+if metadata is not None:
     (out / "browse" / "metadata.json").write_text(json.dumps(metadata) + "\n", encoding="utf-8")
-listed = []
-for name in files:
+
+def tables(path):
+    """The names of the database's tables and views, or none for a file SQLite cannot read."""
+    try:
+        db = sqlite3.connect(f"file:{quote(str(path))}?mode=ro&immutable=1", uri=True)
+        try:
+            return [row[0] for row in db.execute("select name from sqlite_master where type in ('table', 'view') and name not like 'sqlite_%' order by name")]
+        finally:
+            db.close()
+    except sqlite3.Error:
+        return []
+
+listed, pages = [], set()
+for name, entry in [*((name, None) for name in files), *((entry["file"], entry) for entry in extra)]:
     stem = name.rsplit(".", 1)[0]
-    about = ((metadata or {}).get("databases") or {}).get(stem) or {}
-    size = (folder / name).stat().st_size
-    listed.append({"file": name, "name": stem, "title": str(about.get("title") or stem), "description": str(about.get("description") or ""),
-                   "size": f"{size / 1e6:.1f} MB" if size >= 1e6 else f"{max(1, round(size / 1e3))} kB"})
-(out / "browse.json").write_text(json.dumps({"databases": listed, "metadata": bool(found), "build": build}) + "\n", encoding="utf-8")
+    about = ((metadata or {}).get("databases") or {}).get(stem)
+    about = about if isinstance(about, dict) else {}
+    size = (out / "browse" / name).stat().st_size
+    # The database's page is named after its file, in the letters an address
+    # takes, and by a number too where two files would share the name.
+    base = re.sub(r"[^a-z0-9]+", "-", stem.lower()).strip("-") or "database"
+    page = next(page for page in (base, *(f"{base}-{n}" for n in range(2, len(files) + len(extra) + 2))) if page not in pages)
+    pages.add(page)
+    # Where the data is from and its licence, as the metadata says of this
+    # database, else of them all. What the repository's metadata says of them
+    # all is not said of a database the site made.
+    said = {key: str(about.get(key) or (not entry and (metadata or {}).get(key)) or "") for key in ("source", "source_url", "license", "license_url")}
+    listed.append({"file": name, "name": stem, "page": page, "kind": entry["kind"] if entry else "database", "title": str(about.get("title") or stem),
+                   "description": str(about.get("description") or ""), "tables": tables(out / "browse" / name),
+                   "bytes": size, "size": f"{size / 1e6:.1f} MB" if size >= 1e6 else f"{max(1, round(size / 1e3))} kB",
+                   **said, "source": said["source"] or said["source_url"], "license": said["license"] or said["license_url"]})
+if listed:
+    (out / "browse.json").write_text(json.dumps({"databases": listed, "metadata": metadata is not None, "build": build if files else "", "left": listing.get("left", [])}) + "\n", encoding="utf-8")
+else:
+    shutil.rmtree(out / "browse")
 PY
+  fi
+  rm -rf "$made"
 fi
 
 report="$root/.lokf/scripts/knowledge-report.sh"

@@ -1,20 +1,27 @@
 {{ define "main" }}
-{{- /* The data: each database with a link that opens it in Datasette Lite, with the metadata and its analytics off, and one that downloads it. */ -}}
-{{- $b := .Params.browse -}}
+{{- /* The data: each database with a link to its own page, where the reader browses it, and one that downloads it. */ -}}
 <article class="prose">
   <h1>{{ .Title }}</h1>
-  <p class="lead">This site serves the repository's data as {{ .Params.which }}{{ with $b.build }}, built by <code>{{ . }}</code>{{ end }}. <a href="https://github.com/simonw/datasette-lite">Datasette Lite</a> opens each one in your browser, where you can filter its tables, follow their links and run SQL. It downloads Datasette and the whole database first, so the first page takes a while to appear.</p>
-  {{- range $b.databases }}
-  {{- $query := dict "url" (printf "browse/%s" .file | absURL) "analytics" "off" }}
-  {{- if $b.metadata }}{{ $query = merge $query (dict "metadata" ("browse/metadata.json" | absURL)) }}{{ end }}
-  {{- $lite := printf "https://lite.datasette.io/?%s#/%s" (querify $query) (urlquery .name) }}
-  <h2 id="{{ .name | anchorize }}">{{ .title }}</h2>
-  {{- with .description }}<p>{{ . }}</p>{{ end }}
+  <p class="lead">This site serves the repository's data as {{ .Params.which }}. Each one opens in a page of this site, where you can search and filter its tables, follow their links and run SQL. The page runs <a href="https://sqlite.org/wasm">SQLite Wasm</a>, SQLite compiled to WebAssembly, in your browser. Your browser downloads the whole database first, and nothing you do with it leaves your computer.</p>
+  {{- range .RegularPages.ByWeight }}
+  {{- $d := .Params.database }}
+  <h2 id="{{ $d.page }}">{{ .Title }}</h2>
+  {{- with $d.description }}<p>{{ . }}</p>{{ end }}
+  {{ partial "browse-named.html" $d }}
   <p class="actions" data-pagefind-ignore>
-    <a class="button" href="{{ $lite }}" target="_blank" rel="noopener">Open in Datasette Lite</a>
-    <a class="button button--secondary" href="{{ printf "browse/%s" .file | relURL }}" download>Download {{ .file }}</a>
-    <span class="muted">{{ .size }}</span>
+    <a class="button" href="{{ .RelPermalink }}" aria-label="Browse the tables of {{ .Title }}">{{ partial "icon.html" "data" }}Browse the tables</a>
+    <a class="button button--secondary" href="{{ printf "browse/%s" $d.file | relURL }}" download aria-label="Download {{ $d.file }}, {{ $d.size }}">{{ partial "icon.html" "download" }}Download</a>
+    <span class="muted">{{ $d.file }}, {{ $d.size }}{{ if eq $d.kind "database" }}{{ with $.Params.browse.build }}, built by <code>{{ . }}</code>{{ end }}{{ end }}</span>
   </p>
+  {{- end }}
+  {{- with .Params.browse.left }}
+  <h2 id="more-data">More data in the repository</h2>
+  <p>The site makes a database of a folder's files when they are small enough together for a browser to hold. {{ if eq (len .) 1 }}This folder is{{ else }}These folders are{{ end }} larger, and the link goes to the files:</p>
+  <ul>
+    {{- range . }}
+    <li><a href="{{ .url }}">{{ .folder }}</a>, {{ .files }} files, {{ .size }}</li>
+    {{- end }}
+  </ul>
   {{- end }}
 </article>
 {{ end }}

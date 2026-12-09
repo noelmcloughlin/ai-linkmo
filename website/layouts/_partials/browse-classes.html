@@ -1,0 +1,20 @@
+{{- /*
+  The tables of a database that are named after classes of the repository's
+  own schema, whatever the case of their letters: the schema's page, and for
+  each such table its name and the address of the class's page. The schema
+  the bundle is written in names no table.
+  Called with the database, as generated/browse.json lists it.
+*/ -}}
+{{- $links := slice -}}
+{{- $schema := false -}}
+{{- if not (resources.Get "gendoc/core.txt") -}}
+  {{- with site.GetPage "/schema" -}}
+    {{- $schema = . -}}
+    {{- $classes := dict -}}
+    {{- range where site.RegularPages "Params.schemaKind" "classes" }}{{ $classes = merge $classes (dict (lower .Title) .RelPermalink) }}{{ end -}}
+    {{- range $table := $.tables -}}
+      {{- with index $classes (lower $table) }}{{ $links = $links | append (dict "table" $table "href" .) }}{{ end -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+{{- return (dict "schema" $schema "links" $links) -}}

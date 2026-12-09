@@ -10,16 +10,22 @@
   works out from it, and that part and the key's group are the ones drawn
   open. Called cached by the key, so the links are built once per group, not
   per page; site.js marks the current page's link.
-  The guide lists the specification's page under Home when the repository
-  has a root SPEC.md. The data, when the site serves it, the changelog and,
-  on a narrow screen, the repository come last.
+  A part's heading says under its name what the part holds, and the
+  stylesheet shows those words while the part is closed. The guide lists the
+  quick start under Home, where quick-start.html finds one, drawn with the
+  emphasis the bundle's graph has, then the specification's page when the
+  repository has a root SPEC.md. The data, when the site serves it, the
+  changelog and, on a narrow screen, the repository come last.
 */ -}}
 {{- $open := .key -}}
 {{- $part := .part -}}
 <details class="section" data-part="guide" name="part"{{ if eq $part "guide" }} open{{ end }}>
-  <summary>{{ partial "icon.html" "guide" }}Guide</summary>
+  <summary>{{ partial "icon.html" "guide" }}Guide<span class="section__lead">The repository in its own words.</span></summary>
   <ul>
     <li><a href="{{ "" | relURL }}">Home</a></li>
+    {{- with partialCached "quick-start.html" "quick" }}
+    <li class="nav-start"><a href="{{ . }}">{{ partial "icon.html" "start" }}Quick start</a></li>
+    {{- end }}
     {{- with partialCached "spec.html" "spec" }}
     <li><a href="{{ .RelPermalink }}">Specification</a></li>
     {{- end }}
@@ -41,7 +47,7 @@
 {{- $core := resources.Get "gendoc/core.txt" -}}
 {{- with and (not $core) (site.GetPage "/schema") }}
 <details class="section" data-part="schema" name="part"{{ if eq $part "schema" }} open{{ end }}>
-  <summary>{{ partial "icon.html" "schema" }}Schema</summary>
+  <summary>{{ partial "icon.html" "schema" }}Schema<span class="section__lead">The LinkML schema, element by element.</span></summary>
   <ul>
     <li><a href="{{ .RelPermalink }}">Overview</a></li>
   </ul>
@@ -62,7 +68,9 @@
 {{- end }}
 {{- with site.GetPage "/knowledge" }}
 <details class="section" data-part="bundle" name="part"{{ if eq $part "bundle" }} open{{ end }}>
-  <summary>{{ partial "icon.html" "bundle" }}Knowledge bundle</summary>
+  {{- $all := partialCached "concepts.html" "concepts" }}
+  {{- $total := len $all.id }}
+  <summary>{{ partial "icon.html" "bundle" }}Knowledge bundle<span class="section__lead">{{ $total }} {{ cond (eq $total 1) "concept" "concepts" }} about the repository, each labelled with who has checked it.</span></summary>
   <ul>
     <li><a href="{{ .RelPermalink }}">About the bundle</a></li>
     <li><a href="{{ "health/" | relURL }}">Bundle health</a></li>
@@ -72,7 +80,6 @@
     <li><a href="{{ .RelPermalink }}">Bundle schema</a></li>
     {{- end }}{{ end }}
   </ul>
-  {{- $all := partialCached "concepts.html" "concepts" }}
   {{- range .Sections.ByTitle }}
   <details name="group"{{ if eq $open .Path }} open{{ end }}>
     <summary>{{ .Title }} <span class="count">{{ len .RegularPages }}</span></summary>

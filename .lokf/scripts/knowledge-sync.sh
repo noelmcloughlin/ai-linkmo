@@ -35,6 +35,11 @@
 # reaches a host in its next sync pull request.
 #
 # Usage: knowledge-sync.sh [options] <tag>
+#   <tag>             the release, as vMAJOR.MINOR.PATCH, or `latest` for the
+#                     newest release the index has
+#   --versions        say the release the host is at, the one this copy of
+#                     the script came with and the newest the index has, and
+#                     sync nothing; it takes no tag
 #   --host <dir>      the host; by default the nearest parent holding .lokf/
 #   --source <dir>    a folder of wheels used as the only index (uv's
 #                     --no-index --find-links); it must hold every package
@@ -889,7 +894,7 @@ workflow_step() {
 main() {
   local host="" source="" tag="" changed_out="" report_out="" diff_out="" out
   local apply="" held="" step=""
-  local branch_mode=0 commit=0 push=0 pr=0 checks=1 in_place=0 dry=0
+  local branch_mode=0 commit=0 push=0 pr=0 checks=1 in_place=0 dry=0 versions=0
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --host) [[ $# -ge 2 ]] || usage; host="$2"; shift 2 ;;
@@ -904,6 +909,7 @@ main() {
       --changed) [[ $# -ge 2 ]] || usage; changed_out="$2"; shift 2 ;;
       --report) [[ $# -ge 2 ]] || usage; report_out="$2"; shift 2 ;;
       --no-checks) checks=0; shift ;;
+      --versions) versions=1; shift ;;
       --apply) [[ $# -ge 2 ]] || usage; apply="$2"; shift 2 ;;
       --held) [[ $# -ge 2 ]] || usage; held="$2"; shift 2 ;;
       --workflow) [[ $# -ge 2 ]] || usage; step="$2"; shift 2 ;;
@@ -913,8 +919,12 @@ main() {
     esac
   done
   # Only the workflow's read step may come with no tag: it finds the newest.
-  [[ -n "$tag" || "$step" == read ]] || usage
-  if [[ -n "$tag" && ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  [[ -n "$tag" || "$step" == read || "$versions" -eq 1 ]] || usage
+  [[ "$versions" -eq 0 || ( -z "$tag" && -z "$step" && -z "$apply" ) ]] || usage
+  if [[ "$tag" == latest && ( -n "$step" || -n "$apply" ) ]]; then
+    die "--workflow and --apply take the release itself, as vMAJOR.MINOR.PATCH"
+  fi
+  if [[ -n "$tag" && "$tag" != latest && ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
     [[ -z "$step" ]] || echo "::error::'$tag' is not a release tag (vMAJOR.MINOR.PATCH)."
     die "'$tag' is not a release tag (vMAJOR.MINOR.PATCH); a branch or a commit would let unreleased instructions into this host"
   fi
@@ -964,7 +974,7 @@ main() {
   for out in "$changed_out" "$report_out"; do
     [[ -z "$out" ]] || : > "$out"
   done
-  if [[ ( "$has_git" -eq 0 || "$ignored" -eq 1 ) && "$in_place" -eq 0 && "$dry" -eq 0 ]]; then
+  if [[ ( "$has_git" -eq 0 || "$ignored" -eq 1 ) && "$in_place" -eq 0 && "$dry" -eq 0 && "$versions" -eq 0 ]]; then
     local why=".lokf/ is gitignored in $host"
     [[ "$has_git" -eq 1 ]] || why="$host is not a git work tree"
     if [[ "$branch_mode" -eq 1 ]]; then
@@ -979,10 +989,6 @@ main() {
   local old_version="" pin_added=0
   [[ -f "$host/$pyproject" ]] || die "no $pyproject in $host; ktl-sidecar's Step 1 lays it down"
   old_version="$(pinned "$host/$pyproject")"
-  if [[ -z "$old_version" ]]; then
-    pin_added=1
-    echo "   pin      none in $pyproject, so the sidecar predates the pin; this sync adds it at $tag"
-  fi
   local old_pin=""
   [[ -z "$old_version" ]] || old_pin="v$old_version"
   command -v uv >/dev/null 2>&1 || die "uv is not installed, and the sync reads the release through it: https://docs.astral.sh/uv/"
@@ -992,6 +998,51 @@ main() {
   # Where uv finds packages: the host's settings, or --source alone.
   local from=()
   [[ -z "$source" ]] || from=(--no-index --find-links "$source")
+  # The newest release the index has, as a tag, or nothing where the index
+  # does not answer or names none. uv runs in .lokf/ to use the host's index
+  # settings, as it does to lock the pin.
+  newest() {
+    local found
+    found="$(cd "$host/.lokf" && echo ktl | uv pip compile --quiet --no-deps --no-header --no-annotate ${from[@]+"${from[@]}"} - 2>/dev/null | sed -n 's/^ktl==//p' | sed -n 1p)" || true
+    if [[ "$found" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then echo "v$found"; fi
+  }
+  local latest=""
+  latest="$(newest)"
+  # --versions: the three releases a person weighs before a sync. A copy of
+  # the script under a skill's templates/ came with the release their
+  # pyproject.toml pins, and the host's own copy with the release it is at.
+  if [[ "$versions" -eq 1 ]]; then
+    local beside came=""
+    beside="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." 2>/dev/null && pwd -P)/pyproject.toml"
+    [[ ! -f "$beside" ]] || came="$(pinned "$beside")"
+    if [[ -n "$old_pin" ]]; then echo "   installed $old_pin: the ktl pin in $pyproject"; else echo "   installed none: $pyproject pins no ktl, so the sidecar predates the pin"; fi
+    if [[ "$beside" -ef "$host/$pyproject" ]]; then
+      echo "   bundled   ${old_pin:-none}: this copy of the script is the host's own, from the release it is at"
+    elif [[ -n "$came" ]]; then
+      echo "   bundled   v$came: the release this copy of the script came with, by the ktl pin of its templates"
+    else
+      echo "   bundled   unknown: no pyproject.toml beside this copy of the script names its release"
+    fi
+    if [[ -n "$latest" ]]; then
+      echo "   latest    $latest: the newest release on the index uv reads; \`knowledge-sync.sh latest\` syncs to it"
+    else
+      echo "   latest    unknown: the index uv reads did not answer, so a release newer than these may exist"
+    fi
+    return 0
+  fi
+  if [[ "$tag" == latest ]]; then
+    [[ -n "$latest" ]] || die "the newest release could not be read from the index uv reads; name the release, as vMAJOR.MINOR.PATCH"
+    tag="$latest"
+    version="${tag#v}"
+    echo "   latest   $tag is the newest release on the index uv reads"
+  elif [[ -n "$latest" && "$latest" != "$tag" && "$(printf '%s\n%s\n' "$latest" "$tag" | sort -V | sed -n '$p')" == "$latest" ]]; then
+    # The tag may be the release a skill came with, and not the newest.
+    echo "   newer    $latest is the newest release on the index uv reads, and this sync is to $tag; \`knowledge-sync.sh latest\` syncs to the newest"
+  fi
+  if [[ -z "$old_version" ]]; then
+    pin_added=1
+    echo "   pin      none in $pyproject, so the sidecar predates the pin; this sync adds it at $tag"
+  fi
   work="$(mktemp -d)"
   trap cleanup EXIT
 
@@ -1264,6 +1315,40 @@ main() {
   # <host copy> <that release's copy>.
   edited_here() { [[ -n "$old_dir" ]] && ! cmp -s "$2" "$1"; }
 
+  # What a workflow sets that the sync writes over and a repository variable
+  # keeps: <host copy> <template>..., noted in `carried` as <file>, <what> and its value, with a tab between.
+  # A runner is a runs-on value no template has, and a package index is a
+  # UV_DEFAULT_INDEX, UV_INDEX_URL or UV_INDEX the workflow sets itself.
+  local carried=()
+  carry() {
+    local dst="$1" copy="$2" line
+    shift 2
+    while IFS= read -r line; do
+      [[ -z "$line" ]] || carried+=("$dst"$'\t'"$line")
+    done < <(awk '
+      function bare(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+#.*$/, "", s); sub(/[ \t]+$/, "", s); return s }
+      FNR == 1 { mapping = 0 }
+      /^[ \t]*runs-on:/ {
+        line = bare($0); sub(/^runs-on:[ \t]*/, "", line)
+        mapping = (line == "")
+        if (mapping || line ~ /KNOWLEDGE_RUNNER/) next
+        if (FILENAME != ARGV[ARGC - 1]) known[line] = 1
+        else if (!(line in known) && !(line in said)) { said[line] = 1; runners = runners (runners == "" ? "" : ", ") line }
+        next
+      }
+      mapping && /^[ \t]*(group|labels):/ {
+        line = bare($0)
+        if (FILENAME == ARGV[ARGC - 1] && !(line in said)) { said[line] = 1; runners = runners (runners == "" ? "" : ", ") line }
+        next
+      }
+      { mapping = 0 }
+      FILENAME == ARGV[ARGC - 1] && /^[ \t]*UV_(DEFAULT_INDEX|INDEX_URL|INDEX):/ && !/KNOWLEDGE_UV_INDEX/ { named = 1 }
+      END {
+        if (runners != "") print "runner\t" runners
+        if (named) print "index\t"
+      }' "$@" "$copy")
+  }
+
   local copied=() same=() added=() absent=() withheld=() pins_only=() overwrote=() pair src dst why want was
   for pair in "${pairs[@]}"; do
     src="${pair%%:*}"; dst="${pair##*:}"
@@ -1307,6 +1392,10 @@ main() {
       else
         copied+=("$dst")
       fi
+      case "$dst" in
+        .github/workflows/*)
+          if [[ -n "$old_t" && -f "$old_t/$src" ]]; then carry "$dst" "$host/$dst" "$want" "$was"; else carry "$dst" "$host/$dst" "$want"; fi ;;
+      esac
       put "$want" "$dst"
       rm -f "$was"
     fi
@@ -1353,6 +1442,7 @@ main() {
         else
           copied+=("$wdst")
         fi
+        if [[ -n "$old_w" && -f "$old_w/$wsrc" ]]; then carry "$wdst" "$host/$wdst" "$new_w/$wsrc" "$old_w/$wsrc"; else carry "$wdst" "$host/$wdst" "$new_w/$wsrc"; fi
         put "$new_w/$wsrc" "$wdst"
       fi
     fi
@@ -1410,6 +1500,12 @@ main() {
 
   for f in ${copied[@]+"${copied[@]}"}; do echo "   copied   $f"; done
   for f in ${overwrote[@]+"${overwrote[@]}"}; do echo "   local    $f differed from its template at $old_pin, a local edit; the copy from $tag is written over it"; done
+  for f in ${carried[@]+"${carried[@]}"}; do
+    case "$f" in
+      *$'\t'runner$'\t'*) echo "   local    ${f%%$'\t'*} named a runner of its own (${f##*$'\t'}), which the copy from $tag does not; the repository variable KNOWLEDGE_RUNNER keeps one over a sync, as a label or as JSON such as {\"group\": \"<name>\"}" ;;
+      *) echo "   local    ${f%%$'\t'*} named a package index of its own, which the copy from $tag does not; the repository variable KNOWLEDGE_UV_INDEX keeps one over a sync" ;;
+    esac
+  done
   for f in ${same[@]+"${same[@]}"}; do echo "   same     $f"; done
   for f in ${added[@]+"${added[@]}"}; do echo "   added    $f"; done
   for f in ${absent[@]+"${absent[@]}"}; do echo "   absent   $f (never installed here: ktl-sidecar's Step 5 decides, not this script)"; done
@@ -1589,6 +1685,15 @@ main() {
       [[ "$has_git" -eq 1 && "$ignored" -eq 0 ]] || history="the sync's diff"
       echo; echo "A local edit this sync overwrote, since the copy differed from its template at $old_pin. Restore it from $history if it should stay, and propose it to the skills repository:"; echo
       for f in "${overwrote[@]}"; do echo "- \`$f\`"; done
+    fi
+    if [[ ${#carried[@]} -gt 0 ]]; then
+      echo; echo "A setting of this repository's own that the sync wrote over in a workflow. A repository variable keeps it over a sync, where an edit of the file does not:"; echo
+      for f in "${carried[@]}"; do
+        case "$f" in
+          *$'\t'runner$'\t'*) echo "- \`${f%%$'\t'*}\` named a runner of its own, \`${f##*$'\t'}\`. Set the variable \`KNOWLEDGE_RUNNER\` to the runner's label, or to JSON such as \`{\"group\": \"<name>\"}\` for a runner group." ;;
+          *) echo "- \`${f%%$'\t'*}\` named a package index of its own. Set the variable \`KNOWLEDGE_UV_INDEX\` to the index's address." ;;
+        esac
+      done
     fi
     if [[ ${#added[@]} -gt 0 ]]; then
       echo; echo "Added, because a file here needs it:"; echo

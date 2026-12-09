@@ -29,18 +29,30 @@ docsExclude = ["templates-linkml", "elements"]
 # any other file to GitHub. Their mounts below repeat the list.
 served = ["avif", "gif", "ico", "jpeg", "jpg", "pdf", "png", "svg", "webp"]
 
-# The libraries the graph page and Mermaid diagrams need. Hugo fetches each
-# once at build time, checks it against its hash and serves it from the site,
-# so no page calls a CDN. Where the CDN is blocked, give `url` a mirror's
-# address in site.toml, or keep a copy as assets/vendor/<name>.js, which the
-# build takes first and checks against the same hash. scripts/vendor.sh
-# writes the copies from an npm registry.
+# The libraries the graph page, Mermaid diagrams and the data pages need.
+# Hugo fetches each once at build time, checks it against its hash and serves
+# it from the site, so no page calls a CDN. Where the CDN is blocked, give
+# `url` a mirror's address in site.toml, or keep a copy as
+# assets/vendor/<file>, which the build takes first and checks against the
+# same hash. scripts/vendor.sh writes the copies from an npm registry. A
+# library's file is <name>.js unless `file` names it.
 [params.vendor.cytoscape]
 url = "https://cdn.jsdelivr.net/npm/cytoscape@3.34.4/dist/cytoscape.min.js"
 sha256 = "081591ab735b2b6a3b31a3c60f8f3a3e2fee8c92939e0c7820ad1208571b6cd8"
 [params.vendor.mermaid]
 url = "https://cdn.jsdelivr.net/npm/mermaid@12.2.0/dist/mermaid.min.js"
 sha256 = "a8a6a6f805b074a8261a2825c86f99c8054acb3b35f50bb7e24a4f9f2c3c3b9f"
+# SQLite's own WebAssembly build, which a database's page runs in the
+# reader's browser: its module, and the binary the module loads. The two are
+# one release of one package. The module is served as sqlite3.js, a name
+# every web server sends as a script.
+[params.vendor.sqlite3]
+url = "https://cdn.jsdelivr.net/npm/@sqlite.org/sqlite-wasm@3.54.1-build1/dist/index.mjs"
+sha256 = "0dcdd860e6ec672623b13b8b8e41bb6c78be7a5df80ec553fc4f69160161c8af"
+[params.vendor.sqlite3-wasm]
+url = "https://cdn.jsdelivr.net/npm/@sqlite.org/sqlite-wasm@3.54.1-build1/dist/sqlite3.wasm"
+sha256 = "b8a92a19f441a90ff2339fe988fbe317c4adf3ed844096f12aee04aa72d58257"
+file = "sqlite3.wasm"
 
 [markup.goldmark.renderer]
 # The README and docs hold <picture> and <img> tags, as GitHub renders them,
