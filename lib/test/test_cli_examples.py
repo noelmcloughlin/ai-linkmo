@@ -12,17 +12,17 @@ import pytest
 # Test cases taken from docs/cli-examples.md.
 # Format: (command_args, expected_count_min, expected_count_max, byod_required)
 # A scope lists every instance of its class, wherever the data file put it: ``control`` is
-# every RiskControl including the 1,085 Actions, ``group`` every Group subclass, and
+# every RiskControl including the 1,174 Actions, ``group`` every Group subclass, and
 # ``model`` every LargeLanguageModel including the 26 Adapters.
 CLI_TEST_CASES = [
     # Taxonomies
-    (["taxonomy", "--count"], 14, 14, False),
+    (["taxonomy", "--count"], 17, 17, False),
     (["taxonomy", "--byod", "--count"], 14, None, True),
     (["taxonomy", "nist-ai-rmf"], 1, 1, False),
     (["taxonomy", "--hasDocumentation", "NIST.AI.600-1", "--count"], 1, 1, False),
     
     # Risks
-    (["risk", "--count"], 630, 630, False),
+    (["risk", "--count"], 640, 640, False),
     (["risk", "--byod", "--count"], 549, None, True),
     (["risk", "--isDefinedByTaxonomy", "nist-ai-rmf", "--count"], 12, 12, False),
     (["risk", "--isPartOf", "granite-guardian-harm-group", "--count"], 7, 7, False),
@@ -36,13 +36,13 @@ CLI_TEST_CASES = [
     (["risk", "atlas-toxic-output", "--related", "--isDefinedByTaxonomy", "nist-ai-rmf", "--count"], 2, 2, False),
     
     # Risk Groups
-    (["group", "--count"], 183, 183, False),
+    (["group", "--count"], 194, 194, False),
     (["group", "--type", "CapabilityGroup", "--count"], 8, 8, False),
     (["group", "--isDefinedByTaxonomy", "ai-risk-taxonomy", "--count"], 59, 59, False),
     (["group", "ai-risk-taxonomy-deception"], 1, 1, False),
     
     # Obligations
-    (["obligation", "--count"], 79, 79, False),
+    (["obligation", "--count"], 98, 98, False),
     (["obligation", "--isDefinedByTaxonomy", "aiuc1", "--count"], 79, 79, False),
     (["obligation", "--hasEvidenceCategory", "TECHNICAL_IMPLEMENTATION", "--count"], 48, 48, False),
     (["obligation", "--hasTypicalLocation", "Engineering Practice", "--count"], 6, 6, False),
@@ -50,13 +50,13 @@ CLI_TEST_CASES = [
     (["obligation", "aiuc1-ctrl-b002-1"], 1, 1, False),
     
     # Recommendations
-    (["recommendation", "--count"], 50, 50, False),
+    (["recommendation", "--count"], 68, 68, False),
     (["recommendation", "--hasEvidenceCategory", "LEGAL_POLICIES", "--count"], 3, 3, False),
     (["recommendation", "--hasEvidenceCategory", "OPERATIONAL_PRACTICES", "--count"], 15, 15, False),
     (["recommendation", "--hasTypicalLocation", "Internal policies", "--count"], 3, 3, False),
     
     # Principles
-    (["principle", "--count"], 32, 32, False),
+    (["principle", "--count"], 44, 44, False),
     (["principle", "--isDefinedByTaxonomy", "aiuc1", "--count"], 6, 6, False),
     (["principle", "--hasDocumentation", "AIUC-1-Jan-2026", "--count"], 6, 6, False),
     (["principle", "principle-un-do-no-harm"], 1, 1, False),
@@ -123,7 +123,7 @@ CLI_TEST_CASES = [
     (["intrinsic", "--related", "--hasRelatedRisk", "granite-answer-relevance", "--count"], 6, 6, False),
     
     # Actions
-    (["action", "--count"], 1085, 1085, False),
+    (["action", "--count"], 1174, 1174, False),
     (["action", "--isDefinedByTaxonomy", "nist-ai-rmf", "--count"], 212, 212, False),
     (["action", "--hasAiActorTask", "Human Factors", "--count"], 22, 22, False),
     
@@ -132,7 +132,7 @@ CLI_TEST_CASES = [
     (["action", "--related_ids", "--hasRelatedRisk", "atlas-toxic-output", "--count"], 47, 47, False),
     
     # Controls
-    (["control", "--count"], 1102, 1102, False),
+    (["control", "--count"], 1191, 1191, False),
     (["control", "--isDefinedByTaxonomy", "shieldgemma-taxonomy", "--count"], 4, 4, False),
     (["control", "gg-function-call-detection"], 1, 1, False),
     
@@ -142,7 +142,7 @@ CLI_TEST_CASES = [
     (["control", "--related", "--hasRelatedRisk", "atlas-toxic-output", "--count"], 4, 4, False),
     
     # Incidents
-    (["incident", "--count"], 38, 38, False),
+    (["incident", "--count"], 59, 59, False),
     (["incident", "--isDefinedByTaxonomy", "ibm-risk-atlas", "--count"], 38, 38, False),
     (["incident", "ibm-risk-atlas-ri-fake-legal-cases"], 1, 1, False),
     
@@ -152,7 +152,7 @@ CLI_TEST_CASES = [
     (["incident", "--hasRelatedRisk", "atlas-dangerous-use", "--related", "--count"], 0, 0, False),
     
     # Documents
-    (["document", "--count"], 97, 97, False),
+    (["document", "--count"], 206, 206, False),
     (["document", "repo_stanford_air_bench_2024"], 1, 1, False),
     (["document", "--hasLicense", "license-cc-by-4.0", "--count"], 15, 15, False),
     

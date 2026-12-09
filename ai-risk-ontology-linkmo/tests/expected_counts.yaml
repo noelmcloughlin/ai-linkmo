@@ -10,13 +10,13 @@
 # less the two that read the bring-your-own data, whose counts change with byo/data.
 cases:
   - args: [taxonomy]
-    count: 14
+    count: 17
   - args: [taxonomy, nist-ai-rmf]
     count: 1
   - args: [taxonomy, "--hasDocumentation", NIST.AI.600-1]
     count: 1
   - args: [risk]
-    count: 630
+    count: 640
   - args: [risk, "--isDefinedByTaxonomy", nist-ai-rmf]
     count: 12
   - args: [risk, "--isPartOf", granite-guardian-harm-group]
@@ -34,7 +34,7 @@ cases:
   - args: [risk, atlas-toxic-output, "--related", "--isDefinedByTaxonomy", nist-ai-rmf]
     count: 2
   - args: [group]
-    count: 183
+    count: 194
   - args: [group, "--type", CapabilityGroup]
     count: 8
   - args: [group, "--isDefinedByTaxonomy", ai-risk-taxonomy]
@@ -42,7 +42,7 @@ cases:
   - args: [group, ai-risk-taxonomy-deception]
     count: 1
   - args: [obligation]
-    count: 79
+    count: 98
   - args: [obligation, "--isDefinedByTaxonomy", aiuc1]
     count: 79
   - args: [obligation, "--hasEvidenceCategory", TECHNICAL_IMPLEMENTATION]
@@ -54,7 +54,7 @@ cases:
   - args: [obligation, aiuc1-ctrl-b002-1]
     count: 1
   - args: [recommendation]
-    count: 50
+    count: 68
   - args: [recommendation, "--hasEvidenceCategory", LEGAL_POLICIES]
     count: 3
   - args: [recommendation, "--hasEvidenceCategory", OPERATIONAL_PRACTICES]
@@ -62,7 +62,7 @@ cases:
   - args: [recommendation, "--hasTypicalLocation", "Internal policies"]
     count: 3
   - args: [principle]
-    count: 32
+    count: 44
   - args: [principle, "--isDefinedByTaxonomy", aiuc1]
     count: 6
   - args: [principle, "--hasDocumentation", AIUC-1-Jan-2026]
@@ -156,7 +156,7 @@ cases:
   - args: [intrinsic, "--related", "--hasRelatedRisk", granite-answer-relevance]
     count: 6
   - args: [action]
-    count: 1085
+    count: 1174
   - args: [action, "--isDefinedByTaxonomy", nist-ai-rmf]
     count: 212
   - args: [action, "--hasAiActorTask", "Human Factors"]
@@ -166,7 +166,7 @@ cases:
   - args: [action, "--related_ids", "--hasRelatedRisk", atlas-toxic-output]
     count: 47
   - args: [control]
-    count: 1102
+    count: 1191
   - args: [control, "--isDefinedByTaxonomy", shieldgemma-taxonomy]
     count: 4
   - args: [control, gg-function-call-detection]
@@ -178,7 +178,7 @@ cases:
   - args: [control, "--related", "--hasRelatedRisk", atlas-toxic-output]
     count: 4
   - args: [incident]
-    count: 38
+    count: 59
   - args: [incident, "--isDefinedByTaxonomy", ibm-risk-atlas]
     count: 38
   - args: [incident, ibm-risk-atlas-ri-fake-legal-cases]
@@ -190,7 +190,7 @@ cases:
   - args: [incident, "--hasRelatedRisk", atlas-dangerous-use, "--related"]
     count: 0
   - args: [document]
-    count: 97
+    count: 206
   - args: [document, repo_stanford_air_bench_2024]
     count: 1
   - args: [document, "--hasLicense", license-cc-by-4.0]

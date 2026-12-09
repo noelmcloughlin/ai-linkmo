@@ -24,7 +24,7 @@ def data_dir(tmp_path_factory):
     build_database(byod=False, data_dir=directory)
     classes_before = len(schema_view().all_classes())
     report = index_database(False, data_dir=directory, scopes=["risk"])
-    assert (report[0].class_name, report[0].rows) == ("Risk", 630)
+    assert (report[0].class_name, report[0].rows) == ("Risk", 640)
     assert report[0].seconds > 0
     # Indexing induces classes for the shadow tables into the shared schema view; they
     # must not stay there, or every count of the schema in this process would drift.
@@ -85,9 +85,9 @@ def test_dump_writes_one_file_per_database_keyed_by_class(data_dir, tmp_path):
     path = dump_database(False, tmp_path, data_dir=data_dir)
     assert path == tmp_path / "atlas.yaml"
     dump = yaml.safe_load(path.read_text(encoding="utf-8"))
-    assert "Risk" in dump and "Group" in dump
-    assert len(dump["Risk"]) == 630
+    assert "Risk" in dump and "AiTaskGroup" in dump
+    assert len(dump["Risk"]) == 640
     assert not any(key.startswith("internal__") or key == "GroupRecords" for key in dump)
-    assert all(None not in row.values() for row in dump["Group"])
+    assert all(None not in row.values() for row in dump["AiTaskGroup"])
     as_json = dump_database(False, tmp_path, data_dir=data_dir, fmt="json")
     assert set(json.loads(as_json.read_text(encoding="utf-8"))) == set(dump)

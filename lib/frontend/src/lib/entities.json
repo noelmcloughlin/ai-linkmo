@@ -39,7 +39,7 @@
         "hasRequirementType",
         "isDefinedByTaxonomy",
         "hasRule",
-        "hasLifecycleStatus"
+        "hasDocumentation"
       ],
       "prominent": [
         "id",
@@ -65,7 +65,7 @@
         "hasRequirementType",
         "isDefinedByTaxonomy",
         "hasRule",
-        "hasLifecycleStatus"
+        "hasDocumentation"
       ],
       "prominent": [
         "id",
@@ -112,6 +112,8 @@
       "filters": [
         "isDefinedByTaxonomy",
         "hasDocumentation",
+        "narrower",
+        "broader",
         "hasLifecycleStatus"
       ],
       "prominent": [
@@ -120,7 +122,7 @@
         "description",
         "isDefinedByTaxonomy",
         "hasDocumentation",
-        "hasLifecycleStatus"
+        "narrower"
       ]
     },
     {
@@ -517,7 +519,7 @@
         "hasRequirementType",
         "isDefinedByTaxonomy",
         "hasRule",
-        "hasLifecycleStatus"
+        "hasDocumentation"
       ],
       "prominent": [
         "id",
