@@ -872,7 +872,12 @@ class Bundle:
         if len(hits) != 1:
             raise Refused(f"{c.path}: insert_after target is on {len(hits)} lines, and must be on exactly one: {target[:60]!r}")
         k = hits[0]
-        lines[k + 1 : k + 1] = content.rstrip("\n").split("\n")
+        # One blank line at most between the target and the new lines, so a
+        # content string that opens on two newlines adds no second one.
+        new = content.rstrip("\n").split("\n")
+        while len(new) > 1 and not new[0].strip() and not new[1].strip():
+            new.pop(0)
+        lines[k + 1 : k + 1] = new
         c.body = "\n".join(lines)
         self.check_protected_intact(c, had_q, had_r)
 

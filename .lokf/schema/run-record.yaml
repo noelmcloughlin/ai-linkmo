@@ -1,0 +1,200 @@
+# The run record: what one run of the scheduled librarian did. ktl-sidecar
+# lays it down as .lokf/schema/run-record.yaml, and
+# .lokf/scripts/knowledge-runs.py writes and checks each record in
+# .lokf/runs/ against it, with LinkML's validator from the sidecar's
+# environment, which checks a record against the JSON Schema it generates
+# from the class. Its namespace is Knowledge Trust Ladder's, so every host
+# shares one meaning for a run.
+#
+# A record is not a LOKF concept. It lives outside .lokf/knowledge/, no
+# trust label reads it, and nothing in it changes what a concept claims. It
+# says which software ran, on what, which checks ran and how the run ended.
+# The workflow's `record` job writes it from what the workflow itself knows,
+# and runs no agent.
+#
+# LibrarianRun: one run. PROV has no class for a scheduled run of an agent,
+#   so the class IRI is KTL's own and `broad_mappings` names prov:Activity,
+#   the class it narrows. `id` is the run id and the attempt, as the forge
+#   numbers them. `started_at` and `ended_at` bound it. `commit` is the
+#   commit of the default branch the run read; `work_list` is the digest of
+#   the work list knowledge-report.sh gave before the agent ran, absent when
+#   no work list was made; `patch_file` is the digest of the patch file the
+#   agent wrote, absent when it wrote none. The three are what the run used
+#   and generated, as prov:used and prov:generated read them. `agents`
+#   names the software that ran. `checks` lists each check that ran and its
+#   result, and leaves out a check that did not run. `outcome` says how the
+#   run ended. `agent_exit` is the exit status of the agent's command, absent
+#   when it did not run. `pull_request` is the number of the pull request it
+#   opened.
+#
+# SoftwareAgent: one piece of software that ran: the skill, the model or
+#   the harness, by `role`. `name` is the skill's name, the model's id or
+#   the harness's command as the repository variable gives it. `version` is
+#   the skill's release or commit; a model's id and a harness's command
+#   carry their own version where they have one.
+#
+# Check: one check that ran, by `name`, and its `result`.
+id: https://w3id.org/ktl/schema/run-record
+name: run-record
+imports:
+  - linkml:types
+default_range: string
+default_prefix: run
+prefixes:
+  run: https://w3id.org/ktl/schema/run-record/
+  linkml: https://w3id.org/linkml/
+  prov: http://www.w3.org/ns/prov#
+  schema: http://schema.org/
+classes:
+  LibrarianRun:
+    description: one run of the scheduled librarian
+    tree_root: true
+    broad_mappings:
+      - prov:Activity
+    slots: [id, workflow, trigger, started_at, ended_at, commit, work_list, patch_file, agents, agent_exit, checks, outcome, pull_request, url]
+    slot_usage:
+      id: {required: true}
+      workflow: {required: true}
+      trigger: {required: true}
+      ended_at: {required: true}
+      commit: {required: true}
+      outcome: {required: true}
+      url: {required: true}
+  SoftwareAgent:
+    description: one piece of software that ran in the run
+    class_uri: prov:SoftwareAgent
+    slots: [role, name, version]
+    slot_usage:
+      role: {required: true}
+      name: {required: true}
+  Check:
+    description: one check that ran in the run, and its result
+    slots: [name, result]
+    slot_usage:
+      name:
+        range: CheckName
+        required: true
+      result: {required: true}
+slots:
+  id:
+    identifier: true
+    description: the forge's run id and attempt, joined by a hyphen
+    pattern: "^[0-9]+-[0-9]+$"
+  workflow:
+    description: the workflow that ran
+    range: Workflow
+  trigger:
+    description: what started the run
+    range: Trigger
+  started_at:
+    description: when the run started, in UTC
+    range: datetime
+    slot_uri: prov:startedAtTime
+  ended_at:
+    description: when the record was written, at the end of the run, in UTC
+    range: datetime
+    slot_uri: prov:endedAtTime
+  commit:
+    description: the full commit id of the default branch the run read
+    pattern: "^[0-9a-f]{40}$"
+    related_mappings:
+      - prov:used
+  work_list:
+    description: the sha256 digest of the work list the agent was given
+    pattern: "^sha256:[0-9a-f]{64}$"
+    related_mappings:
+      - prov:used
+  patch_file:
+    description: the sha256 digest of the patch file the agent wrote
+    pattern: "^sha256:[0-9a-f]{64}$"
+    related_mappings:
+      - prov:generated
+  agents:
+    description: the software that ran, each as a software agent
+    range: SoftwareAgent
+    multivalued: true
+    inlined: true
+    inlined_as_list: true
+    slot_uri: prov:wasAssociatedWith
+  agent_exit:
+    description: the exit status of the agent's command; absent when the agent did not run
+    range: integer
+    minimum_value: 0
+    maximum_value: 255
+  role:
+    description: what the software did in the run
+    range: AgentRole
+  name:
+    description: the skill's name, the model's id, the harness's command, or the check's name
+    slot_uri: schema:name
+  version:
+    description: the skill's release, or the commit it ran from
+  checks:
+    description: each check that ran, and its result; a check that did not run is left out
+    range: Check
+    multivalued: true
+    inlined: true
+    inlined_as_list: true
+  result:
+    description: how the check ended
+    range: CheckResult
+  outcome:
+    description: how the run ended
+    range: Outcome
+  pull_request:
+    description: the number of the pull request the run opened
+    range: integer
+    minimum_value: 1
+  url:
+    description: the address of the run on the forge
+    range: uri
+    pattern: "^https://"
+enums:
+  Workflow:
+    permissible_values:
+      knowledge-librarian:
+        description: the scheduled librarian, .github/workflows/knowledge-librarian.yaml
+  Trigger:
+    permissible_values:
+      schedule:
+        description: the weekly schedule
+      workflow_dispatch:
+        description: a person started it
+  AgentRole:
+    permissible_values:
+      skill:
+        description: the ktl-librarian skill the agent followed
+      model:
+        description: the model, as AGENT_MODEL names it
+      harness:
+        description: the agent's command, as AGENT_CLI gives it
+  CheckName:
+    permissible_values:
+      write-scope:
+        description: the agent changed nothing outside the bundle
+      pen:
+        description: knowledge-apply.sh applied the patch file on a clean runner
+      lokf-validate:
+        description: lokf validate --check-refs passed on the result
+      conventions:
+        description: knowledge-conventions.sh --strict passed on the result
+      provenance:
+        description: the patch touched no person's record and stayed inside the bundle
+  CheckResult:
+    permissible_values:
+      success: {}
+      failure: {}
+  Outcome:
+    permissible_values:
+      changed:
+        description: the bundle changed, and the run opened a pull request
+      no_change:
+        description: the agent ran and the bundle did not change
+      quiet:
+        description: nothing waited for the agent, so it did not run
+      held:
+        description: a pull request of this workflow was still open, so the agent did not run
+      agent_failed:
+        description: the agent's command exited with an error, so nothing it wrote was applied
+      failed:
+        description: a step failed, or a check refused the change

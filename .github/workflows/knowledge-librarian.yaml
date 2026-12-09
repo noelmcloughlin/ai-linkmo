@@ -12,7 +12,7 @@ name: Knowledge Librarian
 # propose again until that changes: the source moves, or a reader asks again.
 # A run a person starts does neither: starting it is the decision to go ahead.
 #
-# Four jobs, for least privilege. `earlier` reads those pull requests under a
+# Six jobs, for least privilege. `earlier` reads those pull requests under a
 # token that can read pull requests and nothing else, and runs no agent. The
 # `refresh` job runs the agent (third-party code) under a read-only token with
 # no git credentials on disk, and hands on the patch file the agent wrote and
@@ -22,6 +22,14 @@ name: Knowledge Librarian
 # patch artifact. Only `publish`, which runs no agent code, holds the
 # contents-write / pull-requests-write token used to push the branch and open
 # the PR, so a compromised agent cannot reach it.
+#
+# Every run that gets past the switch also leaves a run record: which skill,
+# model and harness ran, on which commit, which checks ran and how the run
+# ended. `record`, read-only and with no agent, writes it from what the other
+# jobs report and checks it against .lokf/schema/run-record.yaml. `keep`
+# adds it to one standing pull request of run records, from the branch
+# knowledge-run-records, which a person merges when they choose. A run whose
+# record could not be written fails `record`, and blocks nothing else.
 on:
   schedule:
     - cron: "0 5 * * 1" # Mondays at 05:00 UTC
@@ -47,11 +55,17 @@ jobs:
       open: ${{ steps.read.outputs.open }}
       declined: ${{ steps.read.outputs.declined }}
       record: ${{ steps.read.outputs.record }}
+      started: ${{ steps.clock.outputs.started }}
     steps:
       - name: Harden the runner
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           egress-policy: audit
+
+      # The run record's start time, from the first job of the run.
+      - name: Note when the run started
+        id: clock
+        run: echo "started=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
 
       # A pull request this workflow opened comes from a branch of this
       # repository named knowledge-librarian/..., which `publish` pushes. Two
@@ -160,6 +174,10 @@ jobs:
     outputs:
       changed: ${{ steps.diff.outputs.changed }}
       retrieval: ${{ steps.retrieval.outputs.score }}
+      quiet: ${{ steps.before.outputs.quiet }}
+      work_list: ${{ steps.before.outputs.work_list }}
+      scope_outcome: ${{ steps.scope.outcome }}
+      agent_exit: ${{ steps.agent.outputs.agent_exit }}
     steps:
       # Same audit-mode egress monitor step 5's other templates use; this job
       # installs packages, installs a skill everywhere but the repository
@@ -230,7 +248,7 @@ jobs:
           set -euo pipefail
           ktl=.lokf/.venv/bin/ktl
           if [ ! -x "$ktl" ]; then
-            echo "::error::.lokf/.venv has no ktl command, so the librarian skill cannot be installed. Either the uv sync above failed (its output says why), or .lokf/pyproject.toml pins no ktl: pin it once with uv add --project .lokf \"ktl==X.Y.Z\", the release this host's copies came from, and merge pyproject.toml and uv.lock. The weekly sync moves the pin from then on."
+            echo "::error::.lokf/.venv has no ktl command, so the librarian skill cannot be installed. Either the uv sync above failed (its output says why), or .lokf/pyproject.toml pins no ktl: run the sync, .lokf/scripts/knowledge-sync.sh vX.Y.Z, at the release this host's copies came from; it adds the pin, and you merge pyproject.toml and uv.lock. The weekly sync moves the pin from then on."
             exit 1
           fi
           "$ktl" skills install --dest .agents/skills --skill ktl-librarian
@@ -325,8 +343,39 @@ jobs:
       # month's first seven days a scheduled run goes ahead regardless, since
       # the work list never fetches a source given as a URL and names no file
       # the source map leaves out; so the librarian reads both monthly.
-      - name: Run the librarian agent
+      # Anything but a clear "quiet" runs the agent: work waiting, no history,
+      # or a report script too old to know the command.
+      #
+      # This step decides, before the agent runs, and the run record reads
+      # the same decision. It also keeps the digest of the work list the agent
+      # starts from, which the record names as what the run used.
+      - name: Decide whether the agent runs, and digest its work list
+        id: before
         if: vars.KNOWLEDGE_LIBRARIAN_ENABLED == 'true'
+        env:
+          KNOWLEDGE_DECLINED: ${{ runner.temp }}/declined.txt
+          KNOWLEDGE_SKIP_QUIET: ${{ github.event_name == 'schedule' }}
+        run: |
+          set -euo pipefail
+          if [ "$(date -u +%d)" -le 7 ]; then KNOWLEDGE_SKIP_QUIET=false; fi
+          quiet=false
+          if [ "$KNOWLEDGE_SKIP_QUIET" = true ] && [ -f .lokf/scripts/knowledge-report.sh ]; then
+            rc=0
+            verdict="$(bash .lokf/scripts/knowledge-report.sh quiet 2>/dev/null)" || rc=$?
+            case "$rc" in
+              0) quiet=true; echo "knowledge-librarian: $verdict - the agent is not run this time" ;;
+              1) echo "knowledge-librarian: $verdict" ;;
+              *) echo "knowledge-librarian: knowledge-report.sh could not say whether this run is quiet, so the agent runs" ;;
+            esac
+          fi
+          echo "quiet=$quiet" >> "$GITHUB_OUTPUT"
+          if [ -f .lokf/scripts/knowledge-report.sh ] && list="$(bash .lokf/scripts/knowledge-report.sh worklist 2>/dev/null)"; then
+            echo "work_list=sha256:$(printf '%s\n' "$list" | sha256sum | cut -c1-64)" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Run the librarian agent
+        id: run
+        if: vars.KNOWLEDGE_LIBRARIAN_ENABLED == 'true' && steps.before.outputs.quiet != 'true'
         env:
           AGENT_CLI: ${{ vars.AGENT_CLI || secrets.AGENT_CLI }}
           AGENT_PROMPT_FLAG: ${{ vars.AGENT_PROMPT_FLAG }}
@@ -336,10 +385,19 @@ jobs:
           KNOWLEDGE_RETRIEVAL: ${{ vars.KNOWLEDGE_RETRIEVAL }}
           KNOWLEDGE_RETRIEVAL_OUT: ${{ runner.temp }}/retrieval.txt
           KNOWLEDGE_PATCH_OUT: ${{ runner.temp }}/patch.yaml
-          KNOWLEDGE_SKIP_QUIET: ${{ github.event_name == 'schedule' }}
+          KNOWLEDGE_AGENT_STATUS_OUT: ${{ runner.temp }}/agent-status.txt
+        run: bash .lokf/scripts/knowledge-librarian.sh
+
+      # The wrapper writes the agent command's exit status here once the agent
+      # returns, and the run record reads it, so a run the agent failed reads
+      # apart from one a check refused. Only a number goes on.
+      - name: Read the agent's exit status
+        id: agent
+        if: ${{ !cancelled() && vars.KNOWLEDGE_LIBRARIAN_ENABLED == 'true' && steps.before.outputs.quiet != 'true' && steps.run.outcome != 'skipped' }}
         run: |
-          if [ "$(date -u +%d)" -le 7 ]; then export KNOWLEDGE_SKIP_QUIET=false; fi
-          bash .lokf/scripts/knowledge-librarian.sh
+          set -euo pipefail
+          status="$(grep -xE '[0-9]{1,3}' "$RUNNER_TEMP/agent-status.txt" 2>/dev/null | head -n 1 || true)"
+          echo "agent_exit=$status" >> "$GITHUB_OUTPUT"
 
       # The wrapper enforces this same boundary itself, immediately after the
       # agent returns. It also restores .git/config, .git/hooks and .git/info
@@ -351,6 +409,7 @@ jobs:
       # exit), so a run that wrote outside the bundle stops here. What goes on
       # is the patch file alone, which `apply` writes from on a clean runner.
       - name: Enforce the agent's write scope
+        id: scope
         if: vars.KNOWLEDGE_LIBRARIAN_ENABLED == 'true'
         run: |
           set -euo pipefail
@@ -420,6 +479,8 @@ jobs:
       changed: ${{ steps.diff.outputs.changed }}
       validate_outcome: ${{ steps.validate-lokf.outcome }}
       conventions_outcome: ${{ steps.conventions.outcome }}
+      pen_outcome: ${{ steps.pen.outcome }}
+      patch_file: ${{ steps.digest.outputs.patch_file }}
     steps:
       - name: Harden the runner
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
@@ -459,6 +520,12 @@ jobs:
           name: librarian-patch-file
           path: ${{ runner.temp }}
 
+      # The run record names the patch file by its digest, as what the run
+      # generated.
+      - name: Digest the patch file
+        id: digest
+        run: echo "patch_file=sha256:$(sha256sum "$RUNNER_TEMP/patch.yaml" | cut -c1-64)" >> "$GITHUB_OUTPUT"
+
       # Trust nothing `refresh` decided. Its pen ran on a .venv the agent could
       # replace, and a process the agent left running could change its
       # checkout after the wrapper's checks. What comes from it is the patch
@@ -467,6 +534,7 @@ jobs:
       # and writes the hand-off. A file it refuses writes nothing and fails the
       # run, and the log shows why.
       - name: Apply the patch file with the pen
+        id: pen
         run: |
           set -euo pipefail
           rm -f "$RUNNER_TEMP/handoff.txt"
@@ -556,6 +624,9 @@ jobs:
     permissions:
       contents: write # create/push the librarian branch
       pull-requests: write # open the review PR
+    outputs:
+      provenance_outcome: ${{ steps.check.outcome }}
+      pull_request: ${{ steps.open.outputs.number }}
     steps:
       - name: Harden the runner
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
@@ -666,6 +737,7 @@ jobs:
         run: git push --quiet "https://x-access-token:${PUSH_TOKEN}@${GITHUB_SERVER_URL#https://}/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/${BRANCH}"
 
       - name: Open the review PR
+        id: open
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           BRANCH: ${{ steps.check.outputs.branch }}
@@ -764,6 +836,214 @@ jobs:
               head: BRANCH,
               base,
               title: 'chore(lokf): scheduled librarian refresh of the knowledge bundle',
+              body,
+            });
+            console.log(`Opened PR #${pr.number}: ${pr.html_url}`);
+            core.setOutput('number', String(pr.number));
+
+  # The run record. Every run that got past the switch gets one, however the
+  # other jobs ended, so this job waits for them all and runs whether they
+  # succeeded, failed, were skipped or were cancelled. It runs no agent and
+  # holds a read-only token. What it writes comes from the workflow's own
+  # context; from `earlier`, `apply` and `publish`, which ran no agent; and
+  # from `refresh`: the decision and the work list's digest from a step that
+  # ran before the agent, and the agent's exit status, the write-scope
+  # check's outcome and the diff from steps after it. Each of those is a
+  # word, a number or a digest, which the script checks the form of with
+  # the schema, and it writes nothing the schema refuses. The model and the
+  # harness are the AGENT_MODEL and AGENT_CLI variables, quoted as text; an
+  # AGENT_CLI kept as a secret is never read here, and the record then names
+  # no harness.
+  record:
+    name: Write the run record (read-only, no agent)
+    needs: [earlier, refresh, apply, publish]
+    if: always() && needs.earlier.result == 'success'
+    runs-on: ${{ vars.KNOWLEDGE_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Harden the runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # No uv cache, as in `apply`.
+      # A runner that holds uv keeps its own; setup-uv fetches one from github.com.
+      - name: Find uv on the runner
+        id: uv
+        run: if command -v uv >/dev/null 2>&1; then echo "found=true" >> "$GITHUB_OUTPUT"; fi
+      - name: Set up uv
+        if: steps.uv.outputs.found != 'true'
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: "3.12"
+          enable-cache: false
+
+      - name: Install the lokf sidecar
+        run: uv sync --locked
+        working-directory: .lokf
+
+      - name: Write the run record
+        working-directory: .lokf
+        env:
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          RUN_TRIGGER: ${{ github.event_name }}
+          RUN_STARTED_AT: ${{ needs.earlier.outputs.started }}
+          RUN_COMMIT: ${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
+          RUN_WORK_LIST: ${{ needs.refresh.outputs.work_list }}
+          RUN_PATCH_FILE: ${{ needs.apply.outputs.patch_file }}
+          # The skill ran from this repository's own skills/ where the
+          # install step in `refresh` was skipped, under the same switch.
+          RUN_SKILL_SOURCE: ${{ github.repository == 'noelmcloughlin/knowledge-trust-ladder' && 'repository' || 'package' }}
+          RUN_MODEL: ${{ vars.AGENT_MODEL }}
+          RUN_HARNESS: ${{ vars.AGENT_CLI }}
+          RUN_REFRESH: ${{ needs.refresh.result }}
+          RUN_QUIET: ${{ needs.refresh.outputs.quiet }}
+          RUN_AGENT_EXIT: ${{ needs.refresh.outputs.agent_exit }}
+          RUN_REFRESH_CHANGED: ${{ needs.refresh.outputs.changed }}
+          RUN_APPLY: ${{ needs.apply.result }}
+          RUN_APPLY_CHANGED: ${{ needs.apply.outputs.changed }}
+          RUN_PUBLISH: ${{ needs.publish.result }}
+          # The write-scope check ran on the agent's work only when the agent ran.
+          RUN_CHECK_WRITE_SCOPE: ${{ needs.refresh.outputs.quiet != 'true' && needs.refresh.outputs.scope_outcome || '' }}
+          RUN_CHECK_PEN: ${{ needs.apply.outputs.pen_outcome }}
+          RUN_CHECK_LOKF_VALIDATE: ${{ needs.apply.outputs.validate_outcome }}
+          RUN_CHECK_CONVENTIONS: ${{ needs.apply.outputs.conventions_outcome }}
+          RUN_CHECK_PROVENANCE: ${{ needs.publish.outputs.provenance_outcome }}
+          RUN_PULL_REQUEST: ${{ needs.publish.outputs.pull_request }}
+        run: |
+          set -euo pipefail
+          path="$(uv run --locked python scripts/knowledge-runs.py write)"
+          mkdir -p "$RUNNER_TEMP/run-record"
+          cp "$path" "$RUNNER_TEMP/run-record/"
+          cat "$path"
+
+      - name: Upload the run record
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: librarian-run-record
+          path: ${{ runner.temp }}/run-record/
+          retention-days: 1
+          if-no-files-found: error
+
+  # Adds the record to the standing pull request of run records. It checks
+  # out nothing and runs no repository code: it reads the one file `record`
+  # uploaded, checks its name and size, and writes it through the API. The
+  # records live on the branch knowledge-run-records, under .lokf/runs/, and
+  # one pull request from it stays open until a person merges or closes it;
+  # the next run then starts the branch again from the default branch. The
+  # branch name does not start with knowledge-librarian/, so `earlier` never
+  # takes that pull request for one of the librarian's.
+  keep:
+    name: Add the run record to the records pull request (privileged, no agent)
+    needs: [earlier, record]
+    if: always() && needs.earlier.result == 'success' && needs.record.result == 'success'
+    runs-on: ${{ vars.KNOWLEDGE_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    permissions:
+      contents: write # commit the record to the records branch
+      pull-requests: write # open the records pull request
+    steps:
+      - name: Harden the runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
+      - name: Download the run record
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: librarian-run-record
+          path: ${{ runner.temp }}/run-record
+
+      - name: Add the record to its branch and pull request
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          RECORD_DIR: ${{ runner.temp }}/run-record
+        with:
+          script: |
+            const fs = require('fs');
+            const path = require('path');
+            const dir = process.env.RECORD_DIR;
+            // One record, named as knowledge-runs.py names it, a plain
+            // file of a record's size.
+            const names = fs.readdirSync(dir);
+            if (names.length !== 1 || !/^[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]+-[0-9]+\.yaml$/.test(names[0])) {
+              core.setFailed(`The record artifact holds ${names.join(', ') || 'nothing'}, not one file named <date>-<run>-<attempt>.yaml`);
+              return;
+            }
+            const file = path.join(dir, names[0]);
+            const stat = fs.lstatSync(file);
+            if (!stat.isFile() || stat.size > 65536) {
+              core.setFailed(`${names[0]} is not a plain file of at most 64 KiB`);
+              return;
+            }
+            const branch = 'knowledge-run-records';
+            const target = `.lokf/runs/${names[0]}`;
+            const { owner, repo } = context.repo;
+            const { data: info } = await github.rest.repos.get({ owner, repo });
+            const base = info.default_branch;
+            const pulls = await github.paginate(github.rest.pulls.list, { owner, repo, state: 'open', head: `${owner}:${branch}`, per_page: 100 });
+            const open = pulls.find((p) => p.head.repo && p.head.repo.full_name === `${owner}/${repo}`);
+            const { data: baseRef } = await github.rest.git.getRef({ owner, repo, ref: `heads/${base}` });
+            let exists = true;
+            try {
+              await github.rest.git.getRef({ owner, repo, ref: `heads/${branch}` });
+            } catch (e) {
+              if (e.status !== 404) throw e;
+              exists = false;
+            }
+            if (!exists) {
+              await github.rest.git.createRef({ owner, repo, ref: `refs/heads/${branch}`, sha: baseRef.object.sha });
+            } else if (!open) {
+              // The last records pull request was merged or closed, so the
+              // branch starts again from the default branch.
+              await github.rest.git.updateRef({ owner, repo, ref: `heads/${branch}`, sha: baseRef.object.sha, force: true });
+            }
+            // A record is never edited: one already on the branch stays.
+            try {
+              await github.rest.repos.getContent({ owner, repo, path: target, ref: branch });
+              core.setFailed(`${target} is already on ${branch}, and a record is never edited`);
+              return;
+            } catch (e) {
+              if (e.status !== 404) throw e;
+            }
+            await github.rest.repos.createOrUpdateFileContents({
+              owner,
+              repo,
+              branch,
+              path: target,
+              message: `chore(lokf): run record ${names[0].replace(/\.yaml$/, '')}`,
+              content: fs.readFileSync(file).toString('base64'),
+            });
+            if (open) {
+              console.log(`Added ${target} to #${open.number}`);
+              return;
+            }
+            const body = [
+              '## Run records of the scheduled librarian',
+              '',
+              'Each file under `.lokf/runs/` records one run of `knowledge-librarian.yaml`:',
+              'which skill, model and harness ran, on which commit, which checks ran and',
+              'how the run ended. The workflow wrote each one in a job that runs no agent,',
+              'and checked it against `.lokf/schema/run-record.yaml`.',
+              '',
+              'Merge this pull request when you choose; the next run then opens a new one.',
+              'A record is never edited, and no trust label reads it.',
+            ].join('\n');
+            const { data: pr } = await github.rest.pulls.create({
+              owner,
+              repo,
+              head: branch,
+              base,
+              title: 'chore(lokf): run records of the scheduled librarian',
               body,
             });
             console.log(`Opened PR #${pr.number}: ${pr.html_url}`);

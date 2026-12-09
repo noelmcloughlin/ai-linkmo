@@ -16,5 +16,5 @@ Each concept follows with its address, its trust label as `knowledge-report.sh` 
 {{- with .page.Params.concept.definition }}
 - Definition: {{ . }}{{ end }}
 
-{{ $text := .page.RawContent }}{{ if not .page.Params.shift }}{{ $text = replaceRE `\A\s*# [^\n]*\n?` "" $text }}{{ end -}}
-{{ partial "markdown.html" (dict "page" .page "text" $text "from" .page.Params.repoPath "shift" true) | strings.TrimSpace }}{{ end }}
+{{ $text := .page.RawContent }}{{ if not .page.Params.titled }}{{ $text = replaceRE `\A\s*# [^\n]*\n?` "" $text }}{{ end -}}
+{{ partial "markdown.html" (dict "page" .page "text" $text "from" .page.Params.repoPath "shift" (eq (.page.Params.move | default 0) 1)) | strings.TrimSpace }}{{ end }}

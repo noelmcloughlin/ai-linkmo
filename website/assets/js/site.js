@@ -13,12 +13,15 @@ try {
 function applyPrefs() {
   root.dataset.theme = prefs.theme;
   root.dataset.size = prefs.size;
-  // A figure with a dark version, and the code colours, follow the choice too.
+  // A figure with a dark version, and the code colours, follow the choice too. The light code colours apply
+  // wherever the dark ones do not.
   const media = { auto: "(prefers-color-scheme: dark)", dark: "all", light: "not all" }[prefs.theme];
   for (const el of document.querySelectorAll('source[media*="prefers-color-scheme"], source[data-dark], #code-dark')) {
     el.dataset.dark = "";
     el.media = media;
   }
+  const light = document.getElementById("code-light");
+  if (light) light.media = { auto: "not all and (prefers-color-scheme: dark)", dark: "not all", light: "all" }[prefs.theme];
   // The graph page draws on a canvas, which takes its colours again on this.
   document.dispatchEvent(new Event("displaychange"));
 }
@@ -48,11 +51,13 @@ addEventListener("DOMContentLoaded", () => {
   applyPrefs();
 
   // The navigation is built once per group, so the current page's link is marked here.
-  // A page that retells another has no link of its own, and the page it retells is marked.
+  // A page with no link of its own, such as a retelling, marks the link its main names in data-retells,
+  // as the current item and not the current page.
   const links = [...document.querySelectorAll("#nav a")].filter((a) => !a.hash);
   const here = [location.pathname, new URL(document.getElementById("main").dataset.retells ?? "", location).pathname];
-  for (const a of links.filter((a) => a.pathname === here.find((path) => links.some((link) => link.pathname === path)))) {
-    a.setAttribute("aria-current", "page");
+  const current = here.find((path) => links.some((link) => link.pathname === path));
+  for (const a of links.filter((a) => a.pathname === current)) {
+    a.setAttribute("aria-current", current === location.pathname ? "page" : "true");
     a.scrollIntoView({ block: "nearest" });
   }
 
@@ -120,18 +125,21 @@ addEventListener("DOMContentLoaded", () => {
   }
 
   // A Mermaid diagram moves into the same window, where the wheel or the buttons zoom it and a drag moves it.
-  // Mermaid draws it after the page loads, so the drawing is looked for on each click, not now.
-  for (const pre of document.querySelectorAll(".prose .mermaid")) {
-    Object.assign(pre, { tabIndex: 0, title: "Show the diagram at full size" });
-    pre.setAttribute("role", "button");
-    pre.classList.add("figure");
+  // The Enlarge button beside it opens it there, and so does a click on the drawing away from a link. The
+  // drawing is no button itself, since a link may not sit inside one, and a schema class's diagram links each
+  // class it names. Mermaid draws it after the page loads, so the drawing is looked for on each click, not now.
+  for (const box of document.querySelectorAll(".prose .diagram")) {
+    const pre = box.querySelector(".mermaid");
     const open = () => {
       const svg = pre.querySelector("svg");
       if (svg?.viewBox.baseVal?.width) enlarge(svg, "The diagram at full size", diagramView(svg, pre));
     };
-    pre.addEventListener("click", open);
-    pre.addEventListener("keydown", (event) => {
-      if (event.key === "Enter" || event.key === " ") (event.preventDefault(), open());
+    const button = Object.assign(document.createElement("button"), { type: "button", className: "enlarge", textContent: "Enlarge" });
+    button.addEventListener("click", open);
+    box.append(button);
+    pre.classList.add("figure");
+    pre.addEventListener("click", (event) => {
+      if (!event.target.closest("a")) open();
     });
   }
 

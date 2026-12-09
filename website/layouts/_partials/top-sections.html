@@ -1,0 +1,20 @@
+{{- /*
+  Whether a Markdown text starts its sections at `#`: a `# ` heading outside
+  fenced code. Under a frontmatter title, which is the page's one h1, such
+  sections move down a level; a text that starts them at `##` keeps them
+  where they are. A fence opens and closes as markdown.html reads one.
+  Takes the text.
+*/ -}}
+{{- $found := false -}}
+{{- $fence := "" -}}
+{{- range split . "\n" -}}
+  {{- $mark := findRESubmatch "^(?:[ \t]*>)*[ \t]*(`{3,}|~{3,})(.*)$" . 1 -}}
+  {{- if $mark -}}
+    {{- $run := index $mark 0 1 -}}
+    {{- if not $fence }}{{ $fence = $run }}{{ else if and (hasPrefix $run (substr $fence 0 1)) (ge (len $run) (len $fence)) (not (strings.TrimSpace (index $mark 0 2))) }}{{ $fence = "" }}{{ end -}}
+  {{- else if and (not $fence) (findRE `^ {0,3}#[ \t]` . 1) -}}
+    {{- $found = true -}}
+    {{- break -}}
+  {{- end -}}
+{{- end -}}
+{{- return $found -}}

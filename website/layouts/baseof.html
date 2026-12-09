@@ -53,9 +53,11 @@
   {{- end }}
   {{- end }}
   {{- /* The stylesheets keep one address across builds, so a page the browser kept from before a deploy still finds them. */ -}}
-  {{- $light := css.ChromaStyles (dict "targetPath" "css/code-light.css" "style" "github" "mode" "light") }}
+  {{- /* Each set of code colours applies in its own scheme alone, so a token the dark set leaves alone takes the dark text colour, and site.js moves both with the Display menu. The light set comes first, so custom.css can restyle it. */ -}}
+  {{- $light := css.ChromaStyles (dict "targetPath" "css/code-light.css" "style" "github" "mode" "light") | minify }}
   {{- $dark := css.ChromaStyles (dict "targetPath" "css/code-dark.css" "style" "github" "mode" "dark") | minify }}
-  {{- $css := slice (resources.Get "css/site.css") $light (resources.Get "css/custom.css") | resources.Concat "css/site.css" | minify }}
+  {{- $css := slice (resources.Get "css/site.css") (resources.Get "css/custom.css") | resources.Concat "css/site.css" | minify }}
+  <link rel="stylesheet" href="{{ $light.RelPermalink }}" media="not all and (prefers-color-scheme: dark)" id="code-light">
   <link rel="stylesheet" href="{{ $css.RelPermalink }}?v={{ crypto.SHA256 $css.Content | truncate 8 "" }}">
   <link rel="stylesheet" href="{{ $dark.RelPermalink }}" media="(prefers-color-scheme: dark)" id="code-dark">
   <link rel="stylesheet" href="{{ "pagefind/pagefind-ui.css" | relURL }}">
@@ -63,7 +65,16 @@
   {{- $js := resources.Get "js/site.js" | minify }}
   <script src="{{ $js.RelPermalink }}?v={{ crypto.SHA256 $js.Content | truncate 8 "" }}"></script>
 </head>
-<body>
+{{- /*
+  The part of the site the page is in, as the navigation has it: the guide,
+  the schema or the knowledge bundle. The bundle's pages take its colour, and
+  a page of the guide or the bundle says which it is above its words, since
+  the two are not the same kind of page: the guide is the repository's own
+  words, and a concept is a claim about it that carries a trust label.
+*/ -}}
+{{- $key := partial "nav-key.html" . }}
+{{- $part := cond (hasPrefix $key "docs:") "guide" (cond (hasPrefix $key "/knowledge") "bundle" (index (split $key ":") 0)) }}
+<body{{ with $part }} data-part="{{ . }}"{{ end }}>
   <a class="skip" href="#main">Skip to content</a>
   <header class="top">
     <a class="brand" href="{{ "" | relURL }}">
@@ -90,19 +101,33 @@
       </fieldset>
       {{- end }}
     </div>
-    <a class="top__button top__github" href="{{ site.Params.repo }}">GitHub</a>
+    <a class="top__button top__github" href="{{ site.Params.repo }}">{{ partialCached "forge.html" "forge" }}</a>
     <a class="top__button top__menu" href="#nav">Menu</a>
   </header>
   <div class="layout">
     <nav id="nav" class="sidebar" aria-label="Site">
       <a class="sidebar__close" href="#main">Close the menu</a>
-      {{- partialCached "sidebar.html" (partial "nav-key.html" .) (partial "nav-key.html" .) }}
+      {{- partialCached "sidebar.html" (dict "key" $key "part" $part) $key }}
     </nav>
     {{- /* Search leaves out the release pages and the schema's slots and types, which would outnumber everything else. */ -}}
     {{- /* A page that retells another has no line in the navigation, so site.js marks the line of the page it retells. */ -}}
     {{- $retells := "" }}
     {{- with index (partialCached "levels.html" "levels") .RelPermalink }}{{ with (index . 0).page }}{{ if ne .Path $.Path }}{{ $retells = .RelPermalink }}{{ end }}{{ end }}{{ end }}
+    {{- /* Nor has an element of the schema the bundle is written in, whose one line is the schema's overview. */ -}}
+    {{- if and .Params.schemaKind (ne .Params.schemaKind "schema") (resources.Get "gendoc/core.txt") }}{{ with site.GetPage "/schema" }}{{ $retells = .RelPermalink }}{{ end }}{{ end }}
     <main id="main" tabindex="-1"{{ if not (or (hasPrefix .Path "/changelog") (in (slice "slots" "types") .Params.schemaKind)) }} data-pagefind-body{{ end }}{{ with $retells }} data-retells="{{ . }}"{{ end }}>
+      {{- if and (not .IsHome) (in (slice "guide" "bundle") $part) }}
+      <p class="wing" data-pagefind-ignore>
+        {{- partial "icon.html" $part }}
+        {{- if eq $part "bundle" }}
+        {{- /* The bundle's own page names its part with no link to itself, and a page of the schema the bundle is written in says that is what it is. */ -}}
+        {{- $to := "knowledge/" | relURL }}
+        {{ if eq .RelPermalink $to }}<span class="wing__name">Knowledge bundle</span>{{ else }}<a href="{{ $to }}">Knowledge bundle</a>{{ end }} <span>{{ if .Params.schemaKind }}The schema its concepts are written in.{{ else }}Concepts about the repository, each labelled with who has checked it.{{ end }}</span>
+        {{- else }}
+        <a href="{{ "" | relURL }}">Guide</a> <span>The repository in its own words.</span>
+        {{- end }}
+      </p>
+      {{- end }}
       {{- partial "tools.html" . }}
       {{- block "main" . }}{{ end }}
       {{- /* One empty region on every build, so clean-html.py can tell a build whose marks the minifier dropped. */ -}}

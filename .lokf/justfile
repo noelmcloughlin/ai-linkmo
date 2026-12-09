@@ -56,6 +56,14 @@ lokf-check-refs:
     @grep -qx 'name = "pyshacl"' uv.lock 2>/dev/null || echo "SHACL shapes not checked: give lokf the shacl extra in pyproject.toml, then run uv lock"
     uv run lokf validate {{ _schema }} --check-refs --check-excerpts $(grep -qx 'name = "pyshacl"' uv.lock 2>/dev/null && echo --shacl) {{ bundle }}
 
+# The scheduled librarian writes one run record a run into runs/, through a
+# pull request of its own. A record is not a concept, so the recipes above
+# leave it alone.
+#
+# Check each run record in runs/ against schema/run-record.yaml
+lokf-check-runs:
+    uv run --locked python scripts/knowledge-runs.py check
+
 # The knowledge_bundle doorway shows the bundle under a visible name at the
 # host root, for tools that hide dot-folders: folder pickers, file managers
 # and the "Open folder as vault" of Obsidian. Git carries the link and a sync

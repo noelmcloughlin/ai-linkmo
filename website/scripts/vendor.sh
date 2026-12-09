@@ -12,7 +12,7 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
 command -v npm >/dev/null 2>&1 || { echo "vendor.sh: npm not found; it fetches each package from the registry it reads" >&2; exit 1; }
-mode=$("$here/scripts/uv-env.sh" "$here")
+mode=$(bash "$here/scripts/uv-env.sh" "$here")
 # name, package@version, path in the package and SHA-256, one line each.
 tool=(uv run --project "$here" "$mode" --quiet)
 wanted=$("${tool[@]}" python -I - "$here/hugo.toml" "$@" <<'PY'

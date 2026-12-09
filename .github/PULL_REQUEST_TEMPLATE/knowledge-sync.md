@@ -2,5 +2,5 @@
 
 ## Reviewer checklist
 
-- [ ] The diff changes only the sidecar's copies, the site's copies, the `ktl` pin and its lock, and `CHANGELOG.md`.
+- [ ] The diff changes only the sidecar's copies, the site's copies, the `ktl` pin and its lock, and the changelog.
 - [ ] Any workflow changes held above are read and applied on this branch.
