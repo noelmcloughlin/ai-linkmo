@@ -1,8 +1,9 @@
 {{- /*
-  The data page, when site.toml names a data folder and prepare.sh served
-  its databases under browse/. Each database has a section with its size, a
-  download link and a link that opens it in Datasette Lite, which runs
-  Datasette in the reader's browser.
+  The data pages, when prepare.sh served databases under browse/: a page
+  that lists the databases, and a page for each, where the reader's browser
+  opens the database and shows its tables. The repository's own databases
+  come first, in the order of their files' names, and then those the site
+  made of the files in data/ and of the schema's examples.
 */ -}}
 {{- if os.FileExists "generated/browse.json" -}}
   {{- $data := os.ReadFile "generated/browse.json" | transform.Unmarshal -}}
@@ -11,5 +12,9 @@
   {{- if lt $n 10 }}{{ $count = index (slice "no" "one" "two" "three" "four" "five" "six" "seven" "eight" "nine") $n }}{{ end -}}
   {{- $which := printf "%s SQLite database%s" $count (cond (eq $n 1) "" "s") -}}
   {{- $.AddPage (dict "kind" "section" "path" "." "title" "Browse the data"
-      "params" (dict "browse" $data "which" $which "description" (printf "The repository's data as %s, to open in Datasette Lite or download." $which))) -}}
+      "params" (dict "browse" $data "which" $which "description" (printf "The repository's data as %s, to browse in the page or download." $which))) -}}
+  {{- range $i, $d := $data.databases -}}
+    {{- $.AddPage (dict "kind" "page" "path" $d.page "title" $d.title "weight" (add $i 1)
+        "params" (dict "database" $d "metadata" $data.metadata "description" ($d.description | default (printf "The %s database: its tables, their rows and a box for SQL." $d.file)))) -}}
+  {{- end -}}
 {{- end -}}

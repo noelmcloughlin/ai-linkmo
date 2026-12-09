@@ -113,9 +113,8 @@
 #
 # `coverage` counts the tracked files that no concept names in its
 # `resource` or `sources`, by their path or a folder above it, and never
-# makes a scheduled run busy. A file under an `exclusions` path (lokf 0.9.0
-# and later) counts apart, as left out on purpose, unless a concept names
-# it. It skips a deleted file, and the `.lokf/` and `knowledge_bundle` of the
+# makes a scheduled run busy. A file under an `exclusions` path
+# counts apart, as left out on purpose, unless a concept names it. It skips a deleted file, and the `.lokf/` and `knowledge_bundle` of the
 # sidecar apart from the mirror of the ingest, and lists an untracked file
 # apart. `coverage <dir>` lists the unnamed files under a folder, and
 # `coverage .` all of them. `--why <path>` names the concept that claims each
@@ -451,7 +450,7 @@ function finish() {
   relend()
   emit()
   if (gen_at == "" && tstamp != "") { gen_at = norm(tstamp); gen_raw = tstamp }
-  # LOKF 0.9.0 lets a producer record a later edit as `revised` and leave
+  # LOKF lets a producer record a later edit as `revised` and leave
   # `generated` alone. The last change is the later of the two times, and
   # the evidence row keeps what `generated` itself says.
   made_at = gen_at; made_raw = gen_raw; made_rev = gen_rev
@@ -459,7 +458,7 @@ function finish() {
   # A review date is read by its day: in UTC where the value carries an
   # offset, else as the day its first ten characters name, as the website
   # reads it. The specification makes a concept stale from that instant on,
-  # and LOKF 0.9.0 types stale_after as a datetime.
+  # and LOKF types stale_after as a datetime.
   st = norm(stale); if (st != "") st = substr(st, 1, 10); else if (stale ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]/) st = substr(stale, 1, 10)
   human_full = human_rev
   if (human_rev ~ /^[0-9a-f]+$/ && length(human_rev) > 7) human_rev = substr(human_rev, 1, 7)
@@ -560,8 +559,8 @@ left() {  # <kind> <what was left> <"base number day"> [<count>] -> one D line f
 # else by the path it ends in.
 #
 # Only what the toolkit says of excerpts counts: its closing line, or a
-# finding that names one. A run that says neither, as from a toolkit before
-# lokf 0.9.0 or on a bundle the schema rejects, leaves `quote_state` saying
+# finding that names one. A run that says neither, as on a bundle the
+# schema rejects, leaves `quote_state` saying
 # the excerpts were not checked. A file left unchecked for its size counts
 # as holding its passage.
 quote_state=""

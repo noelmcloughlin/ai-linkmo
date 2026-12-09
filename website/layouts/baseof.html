@@ -85,8 +85,9 @@
       {{ site.Title }}
     </a>
     <div id="search" data-bundle="{{ "pagefind/" | relURL }}"></div>
+    {{- /* Each of the header's three buttons is a sign: a small drawing over its word. */ -}}
     {{- /* The Display menu is a popover, so the browser closes it on a click outside it or on Escape. site.js shows its button, which does nothing without the script. */ -}}
-    <button class="top__button" type="button" popovertarget="prefs" id="prefs-open" hidden>Display</button>
+    <button class="top__button" type="button" popovertarget="prefs" id="prefs-open" hidden>{{ partial "icon.html" "display" }}Display</button>
     <div class="prefs" id="prefs" popover>
       {{- range $set := slice
           (dict "name" "theme" "legend" "Theme" "choices" (slice (slice "auto" "System") (slice "light" "Light") (slice "dark" "Dark")))
@@ -101,8 +102,8 @@
       </fieldset>
       {{- end }}
     </div>
-    <a class="top__button top__github" href="{{ site.Params.repo }}">{{ partialCached "forge.html" "forge" }}</a>
-    <a class="top__button top__menu" href="#nav">Menu</a>
+    <a class="top__button top__github" href="{{ site.Params.repo }}">{{ partial "icon.html" "repo" }}{{ partialCached "forge.html" "forge" }}</a>
+    <a class="top__button top__menu" href="#nav">{{ partial "icon.html" "menu" }}Menu</a>
   </header>
   <div class="layout">
     <nav id="nav" class="sidebar" aria-label="Site">
@@ -115,16 +116,18 @@
     {{- with index (partialCached "levels.html" "levels") .RelPermalink }}{{ with (index . 0).page }}{{ if ne .Path $.Path }}{{ $retells = .RelPermalink }}{{ end }}{{ end }}{{ end }}
     {{- /* Nor has an element of the schema the bundle is written in, whose one line is the schema's overview. */ -}}
     {{- if and .Params.schemaKind (ne .Params.schemaKind "schema") (resources.Get "gendoc/core.txt") }}{{ with site.GetPage "/schema" }}{{ $retells = .RelPermalink }}{{ end }}{{ end }}
+    {{- /* Nor has a database's page, whose one line is the list of the databases. */ -}}
+    {{- if and .IsPage (eq .Section "browse") }}{{ $retells = .Parent.RelPermalink }}{{ end }}
     <main id="main" tabindex="-1"{{ if not (or (hasPrefix .Path "/changelog") (in (slice "slots" "types") .Params.schemaKind)) }} data-pagefind-body{{ end }}{{ with $retells }} data-retells="{{ . }}"{{ end }}>
-      {{- if and (not .IsHome) (in (slice "guide" "bundle") $part) }}
+      {{- if in (slice "guide" "bundle") $part }}
       <p class="wing" data-pagefind-ignore>
         {{- partial "icon.html" $part }}
+        {{- /* The first page of a part names it with no link to itself, and a page of the schema the bundle is written in says that is what it is. */ -}}
         {{- if eq $part "bundle" }}
-        {{- /* The bundle's own page names its part with no link to itself, and a page of the schema the bundle is written in says that is what it is. */ -}}
         {{- $to := "knowledge/" | relURL }}
         {{ if eq .RelPermalink $to }}<span class="wing__name">Knowledge bundle</span>{{ else }}<a href="{{ $to }}">Knowledge bundle</a>{{ end }} <span>{{ if .Params.schemaKind }}The schema its concepts are written in.{{ else }}Concepts about the repository, each labelled with who has checked it.{{ end }}</span>
         {{- else }}
-        <a href="{{ "" | relURL }}">Guide</a> <span>The repository in its own words.</span>
+        {{ if .IsHome }}<span class="wing__name">Guide</span>{{ else }}<a href="{{ "" | relURL }}">Guide</a>{{ end }} <span>The repository in its own words.</span>
         {{- end }}
       </p>
       {{- end }}

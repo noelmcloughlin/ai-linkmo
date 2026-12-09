@@ -98,7 +98,7 @@ jobs:
     # librarian workflow's install step. A fork that develops the skills
     # changes the name in both places.
     if: github.repository != 'noelmcloughlin/knowledge-trust-ladder'
-    runs-on: ${{ vars.KNOWLEDGE_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ (startsWith(vars.KNOWLEDGE_RUNNER, '{') || startsWith(vars.KNOWLEDGE_RUNNER, '[')) && fromJSON(vars.KNOWLEDGE_RUNNER) || vars.KNOWLEDGE_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 10
     # For the index credential alone; see the header.
     environment:
@@ -116,7 +116,7 @@ jobs:
       branch: ${{ steps.read.outputs.branch }}
     steps:
       - name: Harden the runner
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 
@@ -125,13 +125,24 @@ jobs:
         with:
           persist-credentials: false
 
+      # The package index the repository variable KNOWLEDGE_UV_INDEX names, for
+      # a runner that reaches no PyPI. A sync keeps a variable, and writes over
+      # an edit of this file. Unset, uv reads the index the runner's own
+      # environment names.
+      - name: Read the package index the repository names
+        if: vars.KNOWLEDGE_UV_INDEX != ''
+        env:
+          INDEX: ${{ vars.KNOWLEDGE_UV_INDEX }}
+        run: |
+          case "$INDEX" in *[[:space:]]*) echo "::error::KNOWLEDGE_UV_INDEX holds a space or a line break, and a package index is one address."; exit 1 ;; esac
+          echo "UV_DEFAULT_INDEX=$INDEX" >> "$GITHUB_ENV"
       # A runner that holds uv keeps its own; setup-uv fetches one from github.com.
       - name: Find uv on the runner
         id: uv
         run: if command -v uv >/dev/null 2>&1; then echo "found=true" >> "$GITHUB_OUTPUT"; fi
       - name: Set up uv
         if: steps.uv.outputs.found != 'true'
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: "3.12"
           enable-cache: false
@@ -152,7 +163,7 @@ jobs:
     name: Sync the copies and the pin (read-only)
     needs: earlier
     if: needs.earlier.outputs.tag != ''
-    runs-on: ${{ vars.KNOWLEDGE_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ (startsWith(vars.KNOWLEDGE_RUNNER, '{') || startsWith(vars.KNOWLEDGE_RUNNER, '[')) && fromJSON(vars.KNOWLEDGE_RUNNER) || vars.KNOWLEDGE_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 20
     # For the index credential alone; see the header.
     environment:
@@ -164,7 +175,7 @@ jobs:
       changed: ${{ steps.run.outputs.changed }}
     steps:
       - name: Harden the runner
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 
@@ -173,13 +184,24 @@ jobs:
         with:
           persist-credentials: false # keep GITHUB_TOKEN off disk while the release is read
 
+      # The package index the repository variable KNOWLEDGE_UV_INDEX names, for
+      # a runner that reaches no PyPI. A sync keeps a variable, and writes over
+      # an edit of this file. Unset, uv reads the index the runner's own
+      # environment names.
+      - name: Read the package index the repository names
+        if: vars.KNOWLEDGE_UV_INDEX != ''
+        env:
+          INDEX: ${{ vars.KNOWLEDGE_UV_INDEX }}
+        run: |
+          case "$INDEX" in *[[:space:]]*) echo "::error::KNOWLEDGE_UV_INDEX holds a space or a line break, and a package index is one address."; exit 1 ;; esac
+          echo "UV_DEFAULT_INDEX=$INDEX" >> "$GITHUB_ENV"
       # A runner that holds uv keeps its own; setup-uv fetches one from github.com.
       - name: Find uv on the runner
         id: uv
         run: if command -v uv >/dev/null 2>&1; then echo "found=true" >> "$GITHUB_OUTPUT"; fi
       - name: Set up uv
         if: steps.uv.outputs.found != 'true'
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: "3.12"
           enable-cache: false
@@ -209,7 +231,7 @@ jobs:
     name: Open or refresh the review pull request (privileged)
     needs: [earlier, sync]
     if: needs.sync.outputs.changed == 'true'
-    runs-on: ${{ vars.KNOWLEDGE_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ (startsWith(vars.KNOWLEDGE_RUNNER, '{') || startsWith(vars.KNOWLEDGE_RUNNER, '[')) && fromJSON(vars.KNOWLEDGE_RUNNER) || vars.KNOWLEDGE_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 20
     # One publish at a time. No job waits for a person, so a run holds the
     # turn only while it pushes.
@@ -226,7 +248,7 @@ jobs:
       contents: read # the push and the pull request use the sync token, not this one
     steps:
       - name: Harden the runner
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 
@@ -241,13 +263,24 @@ jobs:
           name: knowledge-sync-patch
           path: ${{ runner.temp }}
 
+      # The package index the repository variable KNOWLEDGE_UV_INDEX names, for
+      # a runner that reaches no PyPI. A sync keeps a variable, and writes over
+      # an edit of this file. Unset, uv reads the index the runner's own
+      # environment names.
+      - name: Read the package index the repository names
+        if: vars.KNOWLEDGE_UV_INDEX != ''
+        env:
+          INDEX: ${{ vars.KNOWLEDGE_UV_INDEX }}
+        run: |
+          case "$INDEX" in *[[:space:]]*) echo "::error::KNOWLEDGE_UV_INDEX holds a space or a line break, and a package index is one address."; exit 1 ;; esac
+          echo "UV_DEFAULT_INDEX=$INDEX" >> "$GITHUB_ENV"
       # A runner that holds uv keeps its own; setup-uv fetches one from github.com.
       - name: Find uv on the runner
         id: uv
         run: if command -v uv >/dev/null 2>&1; then echo "found=true" >> "$GITHUB_OUTPUT"; fi
       - name: Set up uv
         if: steps.uv.outputs.found != 'true'
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: "3.12"
           enable-cache: false

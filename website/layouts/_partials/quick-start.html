@@ -1,0 +1,20 @@
+{{- /*
+  The quick start's address, or "" where the repository has none. Nothing
+  sets it: it is a docs page named quick-start, quickstart or
+  getting-started, or else the first heading that says so or says Get
+  started, looked for in the install page, then in each docs page, then in
+  the README. Called cached.
+*/ -}}
+{{- $quick := "" -}}
+{{- range slice "/docs/quick-start" "/docs/quickstart" "/docs/getting-started" -}}
+  {{- if not $quick }}{{ with site.GetPage . }}{{ $quick = .RelPermalink }}{{ end }}{{ end -}}
+{{- end -}}
+{{- $pages := slice -}}
+{{- with site.GetPage "/docs/install" }}{{ $pages = $pages | append . }}{{ end -}}
+{{- range where site.RegularPages "Section" "docs" }}{{ $pages = $pages | append . }}{{ end -}}
+{{- range $page := $pages | append site.Home -}}
+  {{- range $id := slice "quick-start" "quickstart" "getting-started" "get-started" -}}
+    {{- if and (not $quick) ($page.Fragments.Identifiers.Contains $id) }}{{ $quick = printf "%s#%s" $page.RelPermalink $id }}{{ end -}}
+  {{- end -}}
+{{- end -}}
+{{- return $quick -}}

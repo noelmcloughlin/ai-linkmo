@@ -12,8 +12,8 @@ bundle := "knowledge"
 # Copy a LinkML project's schema there first, through `lokf adapt` where it
 # must be. Leave it empty for the core vocabulary alone.
 #
-# The validate, convert and serve recipes pass it as --schema (lokf 0.9.0 or
-# later), and the workflows, the release and the website read only this line.
+# The validate, convert and serve recipes pass it as --schema, and the
+# workflows, the release and the website read only this line.
 # A lokf command given no --schema reads `[tool.lokf] schema` in
 # pyproject.toml instead: set that to the same path or leave it out. The
 # preflight warns when the two differ.
@@ -44,7 +44,7 @@ lokf-serve:
 # --check-refs takes the relation slots from the schema, so it covers reified
 # `relations` entries and a domain vocabulary's slots too. It leaves a target
 # outside base_iri alone, since `source` and `definedBy` take an external
-# resource. --check-excerpts (lokf 0.9.0 or later) finds each
+# resource. --check-excerpts finds each
 # `sources[].excerpt` in its local file, and counts an excerpt on a URL
 # without fetching it. --shacl checks the projected graph against LOKF's
 # SHACL shapes, such as a relation's target class and one excerpt per source

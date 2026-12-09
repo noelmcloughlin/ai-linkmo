@@ -21,7 +21,7 @@
 #      another scheme, such as `urn:` or `doi:`, names a file or directory that
 #      exists, relative to the repository root: the nearest directory holding
 #      `.lokf/`, or else the bundle's parent. URLs are never fetched.
-#   6. A commit-shaped `revision` (lokf 0.9.0 and later), seven or more
+#   6. A commit-shaped `revision`, seven or more
 #      lower-case hex characters on any event, names a commit in the history of
 #      HEAD that holds the concept's local `resource`. With `--since <commit>`
 #      it does not name a commit made after that base: a squash merge or a
@@ -40,8 +40,8 @@
 #   9. Every concept is a file, not a symbolic link, and starts with a `---`
 #      frontmatter block that closes. It has no byte order mark or blank line in
 #      front of it, no space or tab after a `---` delimiter, and no other `---`
-#      inside it. Otherwise LOKF, or lokf before 0.10.0, reads more or less of
-#      the file as frontmatter than this script does.
+#      inside it. Otherwise LOKF reads more or less of the file as frontmatter
+#      than this script does.
 #  10. The fields the provenance gates read line by line are spelt so that a
 #      line reader and a parser read the same thing. They are `id`, `verified`,
 #      `generated`, and `by`, `at` and `revision` at any depth. Each has no
@@ -87,7 +87,7 @@
 #      rule reads the bullets added since `--since <commit>`, or without it
 #      those under the newest day heading. A `**Removal**` bullet under the
 #      same or a newer day that names the same concept excuses one.
-#  18. Each `exclusions` entry (lokf 0.9.0 and later) gives a `reason` that is
+#  18. Each `exclusions` entry gives a `reason` that is
 #      not blank, and a material is not both a `sources` entry and an exclusion
 #      of one concept.
 #

@@ -55,13 +55,13 @@ concurrency:
 jobs:
   validate:
     name: Validate the LOKF bundle
-    runs-on: ${{ vars.KNOWLEDGE_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ (startsWith(vars.KNOWLEDGE_RUNNER, '{') || startsWith(vars.KNOWLEDGE_RUNNER, '[')) && fromJSON(vars.KNOWLEDGE_RUNNER) || vars.KNOWLEDGE_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 15
     permissions:
       contents: read
     steps:
       - name: Harden the runner
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 
@@ -77,13 +77,24 @@ jobs:
 
       # No uv cache, as in the release's `pack` job, so this gate runs the
       # files .lokf/uv.lock names and not what another job left in a cache.
+      # The package index the repository variable KNOWLEDGE_UV_INDEX names, for
+      # a runner that reaches no PyPI. A sync keeps a variable, and writes over
+      # an edit of this file. Unset, uv reads the index the runner's own
+      # environment names.
+      - name: Read the package index the repository names
+        if: vars.KNOWLEDGE_UV_INDEX != ''
+        env:
+          INDEX: ${{ vars.KNOWLEDGE_UV_INDEX }}
+        run: |
+          case "$INDEX" in *[[:space:]]*) echo "::error::KNOWLEDGE_UV_INDEX holds a space or a line break, and a package index is one address."; exit 1 ;; esac
+          echo "UV_DEFAULT_INDEX=$INDEX" >> "$GITHUB_ENV"
       # A runner that holds uv keeps its own; setup-uv fetches one from github.com.
       - name: Find uv on the runner
         id: uv
         run: if command -v uv >/dev/null 2>&1; then echo "found=true" >> "$GITHUB_OUTPUT"; fi
       - name: Set up uv
         if: steps.uv.outputs.found != 'true'
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: "3.12"
           enable-cache: false
@@ -196,7 +207,7 @@ jobs:
     #     compared by fixed string only;
     #   - token scope is read-only and no credential is persisted.
     if: github.event_name == 'pull_request'
-    runs-on: ${{ vars.KNOWLEDGE_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ (startsWith(vars.KNOWLEDGE_RUNNER, '{') || startsWith(vars.KNOWLEDGE_RUNNER, '[')) && fromJSON(vars.KNOWLEDGE_RUNNER) || vars.KNOWLEDGE_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 10
     permissions:
       contents: read
@@ -206,7 +217,7 @@ jobs:
       actors: ${{ steps.check.outputs.actors }}
     steps:
       - name: Harden the runner
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 
@@ -672,13 +683,13 @@ jobs:
     # reviewers silently disables the whole gate.
     needs: provenance
     if: needs.provenance.outputs.verdict == 'unbacked'
-    runs-on: ${{ vars.KNOWLEDGE_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ (startsWith(vars.KNOWLEDGE_RUNNER, '{') || startsWith(vars.KNOWLEDGE_RUNNER, '[')) && fromJSON(vars.KNOWLEDGE_RUNNER) || vars.KNOWLEDGE_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 10
     permissions: {}
     environment: ${{ vars.KNOWLEDGE_CURATION_ENVIRONMENT }}
     steps:
       - name: Harden the runner
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 

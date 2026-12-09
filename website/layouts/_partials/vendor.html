@@ -1,16 +1,18 @@
 {{- /*
-  A library from `params.vendor`, from the site's assets/vendor/<name>.js
+  A library from `params.vendor`, from the site's assets/vendor/<file>
   where it holds one, else fetched once at build time, checked against its
-  SHA-256 and published under /js/vendor/. A mismatch stops the build.
+  SHA-256 and published under /js/vendor/. A mismatch stops the build. The
+  file is <name>.js unless the library's `file` names it.
 */ -}}
 {{- $v := index site.Params.vendor . -}}
+{{- $name := $v.file | default (printf "%s.js" .) -}}
 {{- $out := false -}}
-{{- $from := printf "assets/vendor/%s.js" . -}}
-{{- $file := resources.Get (printf "vendor/%s.js" .) -}}
+{{- $from := printf "assets/vendor/%s" $name -}}
+{{- $file := resources.Get (printf "vendor/%s" $name) -}}
 {{- if not $file -}}
   {{- $from = $v.url -}}
   {{- with try (resources.GetRemote $v.url) -}}
-    {{- with .Err }}{{ errorf "vendor %s: cannot fetch %s: %s. Where the network blocks that address, keep a copy of the file in the site's folder as assets/vendor/%s.js" $ $v.url . $ }}
+    {{- with .Err }}{{ errorf "vendor %s: cannot fetch %s: %s. Where the network blocks that address, keep a copy of the file in the site's folder as assets/vendor/%s" $ $v.url . $name }}
     {{- else with .Value }}{{ $file = . }}
     {{- else }}{{ errorf "vendor %s: nothing at %s" $ $v.url }}{{ end -}}
   {{- end -}}
@@ -18,6 +20,6 @@
 {{- with $file -}}
   {{- $got := crypto.SHA256 .Content -}}
   {{- if ne $got $v.sha256 }}{{ errorf "vendor %s: %s has SHA-256 %s, not the %s that hugo.toml names for %s" $ $from $got $v.sha256 $v.url }}{{ end -}}
-  {{- $out = . | resources.Copy (printf "js/vendor/%s.js" $) -}}
+  {{- $out = . | resources.Copy (printf "js/vendor/%s" $name) -}}
 {{- end -}}
 {{- return $out -}}
