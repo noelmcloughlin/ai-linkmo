@@ -66,6 +66,38 @@ schema=$(sed -n 's/^schema := "\(.*\)"$/\1/p' "$root/.lokf/justfile" 2>/dev/null
   --out-dir "$out/knowledge" \
   --source-base "$repo_url/blob/$ref/.lokf/knowledge"
 
+# The overview's diagram, smaller than the 40,000 characters the overview
+# draws: the entity-relationship diagram, else the same without attributes,
+# else the class hierarchy. A schema whose root class owns every relation
+# repeats them on each class, so its relation diagram outgrows the limit.
+diagram() {
+  local drawn
+  for flags in "" --exclude-attributes; do
+    # shellcheck disable=SC2086 # flags is one word or none
+    drawn=$("${lokf[@]}" gen-erdiagram --format mermaid $flags "$1")
+    if [ ${#drawn} -lt 40000 ]; then printf '%s\n' "$drawn"; return; fi
+  done
+  "${lokf[@]}" python - "$1" <<'PY'
+import sys
+from linkml_runtime import SchemaView
+view = SchemaView(sys.argv[1])
+classes = view.all_classes()
+ids = {name: f"c{n}" for n, name in enumerate(classes)}
+print("---\ntitle: Class hierarchy\n---\nclassDiagram\n  direction LR")
+for name, c in classes.items():
+    label = name.replace('"', "#quot;")
+    print(f'  class {ids[name]}["{label}"]')
+    if c.abstract or c.mixin:
+        print(f"  <<{'abstract' if c.abstract else 'mixin'}>> {ids[name]}")
+for name, c in classes.items():
+    if c.is_a in ids:
+        print(f"  {ids[c.is_a]} <|-- {ids[name]}")
+    for mixin in c.mixins:
+        if mixin in ids:
+            print(f"  {ids[mixin]} <|.. {ids[name]}")
+PY
+}
+
 # The schema: the file site.toml's schema names, or else a LinkML project's
 # src/<name>/schema/<name>.yaml, in site.toml's linkml folder first, then at
 # the root, then in the .linkml/ sidecar. gen-doc writes a page per class,
@@ -76,7 +108,7 @@ schema=$(sed -n 's/^schema := "\(.*\)"$/\1/p' "$root/.lokf/justfile" 2>/dev/null
 gendoc() {
   # gen-doc prints a stray "None" when it ends.
   "${lokf[@]}" gen-doc --subfolder-type-separation --index-name _index -d "$out/schema" "$1" >/dev/null
-  "${lokf[@]}" gen-erdiagram --format mermaid "$1" >"$out/schema/diagram.mmd"
+  diagram "$1" >"$out/schema/diagram.mmd"
   # Each local file it imports in turn goes beside it at the same relative
   # path, so the served copy loads as the repository's does. An import from
   # outside the schema's folder, or one named by a prefix, is not served.

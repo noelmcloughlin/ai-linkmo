@@ -1,6 +1,7 @@
 # Everything below is written by scripts/build.sh. The sources are the
 # README, SPEC.md, docs/, .assets/, the changelog, the schema and the bundle.
 .venv/
+assets/vendor/
 generated/
 dist/
 resources/
