@@ -29,28 +29,35 @@ docsExclude = ["templates-linkml", "elements"]
 # any other file to GitHub. Their mounts below repeat the list.
 served = ["avif", "gif", "ico", "jpeg", "jpg", "pdf", "png", "svg", "webp"]
 
-# The libraries the graph page, Mermaid diagrams and the data pages need.
-# Hugo fetches each once at build time, checks it against its hash and serves
-# it from the site, so no page calls a CDN. Where the CDN is blocked, give
-# `url` a mirror's address in site.toml, or keep a copy as
-# assets/vendor/<file>, which the build takes first and checks against the
-# same hash. scripts/vendor.sh writes the copies from an npm registry. A
-# library's file is <name>.js unless `file` names it.
+# The libraries the graph page, Mermaid diagrams and the data pages need,
+# each a file of an npm package at one version. scripts/vendor.sh, which
+# build.sh runs first, fetches each package with npm from the registry npm
+# reads, and keeps the file as assets/vendor/<file> only at the SHA-256
+# below. Hugo checks the hash again and serves the file from the site, so no
+# page calls a CDN. A library's file is <name>.js unless `file` names it.
+# A value site.toml gives a library wins, in vendor.sh as in Hugo.
 [params.vendor.cytoscape]
-url = "https://cdn.jsdelivr.net/npm/cytoscape@3.34.4/dist/cytoscape.min.js"
-sha256 = "081591ab735b2b6a3b31a3c60f8f3a3e2fee8c92939e0c7820ad1208571b6cd8"
+npm = "cytoscape@3.35.0"
+path = "dist/cytoscape.min.js"
+sha256 = "71fa9ebec21a7ca2c40cff6aacc30d1f6464e363662ad4b2c197e1adc770cd94"
+# Mermaid's own build without the mindmap and architecture diagrams and
+# KaTeX: a package of 0.75 MB, where the whole of Mermaid's is 26 MB, and
+# a script half the size for the reader.
 [params.vendor.mermaid]
-url = "https://cdn.jsdelivr.net/npm/mermaid@12.2.0/dist/mermaid.min.js"
-sha256 = "a8a6a6f805b074a8261a2825c86f99c8054acb3b35f50bb7e24a4f9f2c3c3b9f"
+npm = "@mermaid-js/tiny@12.4.1"
+path = "dist/mermaid.tiny.js"
+sha256 = "b600fd4cc8927eb4f8f0b2883bfcd864d3575a983d07a44e243c949bdd3ea27f"
 # SQLite's own WebAssembly build, which a database's page runs in the
 # reader's browser: its module, and the binary the module loads. The two are
 # one release of one package. The module is served as sqlite3.js, a name
 # every web server sends as a script.
 [params.vendor.sqlite3]
-url = "https://cdn.jsdelivr.net/npm/@sqlite.org/sqlite-wasm@3.54.1-build1/dist/index.mjs"
+npm = "@sqlite.org/sqlite-wasm@3.54.1-build1"
+path = "dist/index.mjs"
 sha256 = "0dcdd860e6ec672623b13b8b8e41bb6c78be7a5df80ec553fc4f69160161c8af"
 [params.vendor.sqlite3-wasm]
-url = "https://cdn.jsdelivr.net/npm/@sqlite.org/sqlite-wasm@3.54.1-build1/dist/sqlite3.wasm"
+npm = "@sqlite.org/sqlite-wasm@3.54.1-build1"
+path = "dist/sqlite3.wasm"
 sha256 = "b8a92a19f441a90ff2339fe988fbe317c4adf3ed844096f12aee04aa72d58257"
 file = "sqlite3.wasm"
 

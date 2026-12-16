@@ -18,9 +18,14 @@
 #   - checks every file it will write, then copies each template the host
 #     carries, adds one an `always` or `needs` line asks for, and lists the
 #     rest for ktl-sidecar's Step 5;
+#   - copies LOKF core, the lokf.yaml of the lokf release the lock pins,
+#     over the host's copy in .lokf/schema/ (the manifest's `core` rule);
+#   - points the no-Python link to LOKF's schema in .lokf/README.md at the
+#     commit tagged with the lokf floor (the manifest's `floored` rule);
 #   - reports local edits it overwrote, and host files no manifest line names;
 #   - writes the changelog entry under "## [Unreleased]", "### Changed", in
-#     the changelog the host's site shows;
+#     the changelog the host's site shows: one sentence naming the release,
+#     which replaces what earlier syncs wrote there;
 #   - runs the sidecar's checks on the result.
 # It starts from a clean tree, on the current branch or a new one from
 # origin's default branch, and leaves the diff for git to show. Where git
@@ -104,6 +109,11 @@ pin_re='^[[:space:]]*"ktl==([0-9]+\.[0-9]+\.[0-9]+)"[[:space:]]*,?[[:space:]]*(#
 floor_re='^[[:space:]]*requires-python[[:space:]]*=[[:space:]]*">=3\.[0-9]+"[[:space:]]*(#.*)?$'
 lokf_re='^[[:space:]]*"lokf(\[[a-z,]*\])?>=[0-9]+\.[0-9]+\.[0-9]+"[[:space:]]*,?[[:space:]]*(#.*)?$'
 just_re='^[[:space:]]*"rust-just==[0-9]+\.[0-9]+\.[0-9]+"[[:space:]]*,?[[:space:]]*(#.*)?$'
+# The README and its link to LOKF's schema for a reader without Python, the
+# `floored` rule's line. The second group is the commit, tag or branch the
+# link names.
+readme=".lokf/README.md"
+schema_link_re='(raw\.githubusercontent\.com/nicholsn/lokf|github\.com/nicholsn/lokf/blob)/([^/[:space:]<>()]+)/lokf\.yaml'
 # The workflow's own branch, and the name its commits carry.
 sync_branch="knowledge-sync"
 bot="knowledge-sync[bot]"
@@ -111,7 +121,7 @@ bot="knowledge-sync[bot]"
 # The manifest's header says what each rule means. The rules this copy of
 # the script knows:
 manifest="knowledge-sync.manifest"
-rules="copy titled pinned always needs"
+rules="copy titled pinned always needs core floored"
 # The site files a host owns. The sync keeps the rest of the site templates,
 # and the deploy workflow, current where site.toml is in website/ or
 # ktl-website/.
@@ -267,6 +277,30 @@ floor_of() { sed -nE 's/^[[:space:]]*requires-python[[:space:]]*=[[:space:]]*">=
 floor_value() { sed -nE 's/^[[:space:]]*requires-python[[:space:]]*=[[:space:]]*//p' "$1" | sed -E 's/[[:space:]]*(#.*)?$//' | head -n 1; }
 # One dependency line without its indent, comma and comment: <line>.
 bare_dep() { printf '%s\n' "$1" | sed -E 's/^[[:space:]]*//; s/[[:space:]]*,?[[:space:]]*(#.*)?$//'; }
+# The lokf floor a pyproject.toml names, as X.Y.Z, or nothing when its lokf
+# line is not written as the template writes it: <file>.
+lokf_floor() {
+  local line form='^"lokf(\[[a-z,]*\])?>=([0-9]+\.[0-9]+\.[0-9]+)"$'
+  line="$(bare_dep "$(dep_line "$1" lokf)")"
+  if [[ "$line" =~ $form ]]; then printf '%s\n' "${BASH_REMATCH[2]}"; fi
+}
+# Whether a line names release <version> as vX.Y.Z: <line> <version>.
+names_release() { local re="v${2//./[.]}([^0-9]|\$)"; [[ -n "$2" && "$1" =~ $re ]]; }
+# The commit, tag or branch a line's link to LOKF's schema names: <line>.
+link_ref() { if [[ "$1" =~ $schema_link_re ]]; then printf '%s\n' "${BASH_REMATCH[2]}"; fi; }
+# Whether a line is a list item whose one link is LOKF's schema, in angle
+# brackets: <line>. GitHub also makes a link of a web address without them,
+# of a word that starts www., and of text in square brackets, so the rest of
+# the line holds none of these.
+link_item() {
+  local re="<https://$schema_link_re>" other='[][<>]|://|www\.'
+  [[ "$1" == "- "* && "$1" =~ $re ]] || return 1
+  [[ ! "${1/"${BASH_REMATCH[0]}"/}" =~ $other ]]
+}
+# Whether a line is the one the floored rule writes for lokf floor <floor>:
+# such an item, linking a commit, that names the floor's release: <line>
+# <floor>.
+floored_line() { link_item "$1" && [[ "$(link_ref "$1")" =~ ^[0-9a-f]{40}$ ]] && names_release "$1" "$2"; }
 # The line that carries both the host's and the template's for one package:
 # <package> <host's line> <template's line>, each bare. The extras are the
 # two sets together, the host's first, and the version is the higher, so a
@@ -361,28 +395,57 @@ migrate_pyproject() {
   done
 }
 
-# The ktl entry of a project's lock, with its hashes, as a requirements file
-# uv reads: <project folder>. Nothing when the lock does not name ktl.
+# One package's entry of a project's lock, with its hashes, as a
+# requirements file uv reads: <project folder> [<package>, by default ktl].
+# Nothing when the lock does not name the package.
 locked() {
   (cd "$1" && uv export --frozen --quiet --no-header --no-annotate --no-emit-project 2>/dev/null) \
-    | awk '/^ktl==/ { p = 1 } p { print; if ($0 !~ /\\$/) exit }' || true
+    | awk -v pkg="${2:-ktl}==" 'index($0, pkg) == 1 { p = 1 } p { print; if ($0 !~ /\\$/) exit }' || true
 }
 
-# Add the entry to the "### Changed" section under "## [Unreleased]", and
-# add that section at the end of Unreleased when it is missing. A file with
-# CRLF line endings keeps them, and the added lines get them too. Return 3
-# when the file has no "## [Unreleased]" heading.
+# The sync's own changelog entry, as this copy and earlier ones wrote it:
+# one line, whose bold sentence ends at the link to the release, followed
+# only by sentences a sync wrote. A line a person reworded or added to is
+# theirs.
+# shellcheck disable=SC2016 # the backticks are Markdown's code spans
+list_re='`[^`]+`((, | and )`[^`]+`)*'
+said_re="The release changed $list_re here|The sync also wrote the template over a local edit of $list_re|None of the sidecar copies this repository carries changed|$list_re is LOKF core from lokf [0-9]+[.][0-9]+[.][0-9]+, the release \`[^\`]+\` pins|The copy here differed from that release's file, a local edit|No plugin change"
+own_entry_re="^- [*][*]The (sidecar copies and the skills pin are|skills pin is) at Knowledge Trust Ladder [[]v[0-9]+[.][0-9]+[.][0-9]+][(]https://[^ ()]+[)][.][*][*]( ($said_re)[.])*\$"
+
+# The first of the sync's own entries under "## [Unreleased]", or nothing:
+# <changelog>. An entry that goes on to an indented line is a person's.
+own_entry() {
+  OWN="$own_entry_re" awk '
+    { key = $0; sub(/\r$/, "", key) }
+    held != "" { if (key !~ /^[ \t]+[^ \t]/) { print held; found = 1; exit } held = "" }
+    key == "## [Unreleased]" { u = 1; next }
+    u && key ~ /^## / { exit }
+    u && key ~ ENVIRON["OWN"] { held = key }
+    END { if (!found && held != "") print held }' "$1"
+}
+
+# Add the entry under "## [Unreleased]": in place of the sync's own entries
+# there, at the first one's line, or else at the end of the "### Changed"
+# section, which is added at the end of Unreleased when it is missing. A
+# file with CRLF line endings keeps them, and the added lines get them too.
+# Return 3 when the file has no "## [Unreleased]" heading.
 add_entry() {
   local file="$1" entry="$2" tmp
   tmp="$(mktemp)"
-  if awk -v entry="$entry" '
+  if OWN="$own_entry_re" awk -v entry="$entry" '
     { line[NR] = $0; key[NR] = $0; sub(/\r$/, "", key[NR]) }
     END {
-      u = 0; e = NR + 1; s = 0; nl = ""
+      u = 0; e = NR + 1; s = 0; o = 0; nl = ""
       for (i = 1; i <= NR; i++) if (key[i] == "## [Unreleased]") { u = i; break }
       if (u == 0) exit 3
       if (line[u] ~ /\r$/) nl = "\r"
       for (i = u + 1; i <= NR; i++) if (key[i] ~ /^## /) { e = i; break }
+      for (i = u + 1; i < e; i++)
+        if (key[i] ~ ENVIRON["OWN"] && !(i + 1 < e && key[i + 1] ~ /^[ \t]+[^ \t]/)) { own[i] = 1; if (!o) o = i }
+      if (o) {
+        for (i = 1; i <= NR; i++) if (i == o) { print entry nl } else if (!own[i]) { print line[i] }
+        exit 0
+      }
       for (i = u + 1; i < e; i++) if (key[i] ~ /^### Changed[ \t]*$/) { s = i; break }
       if (s) {
         t = e
@@ -456,13 +519,18 @@ changelog_of() {
   fi
 }
 
-# The paths a sync may touch: the sidecar's and the site's copies, the pin
-# and its lock, in the plain characters the templates use. The changelog is
-# the one changelog_of names.
-sync_paths='^(\.github/workflows/knowledge-[a-z]+\.yaml|\.github/PULL_REQUEST_TEMPLATE/knowledge-[a-z]+\.md|\.lokf/scripts/knowledge-[a-z]+\.(sh|py)|\.lokf/m365/[A-Za-z0-9._-]+|\.lokf/(schema/)?domain\.yaml|\.lokf/schema/run-record\.yaml|\.lokf/\.gitattributes|\.lokf/\.gitignore|\.lokf/justfile|\.lokf/pyproject\.toml|\.lokf/uv\.lock|(ktl-)?website/.+)$'
+# The paths a sync may touch: the sidecar's and the site's copies, LOKF
+# core, the pin and its lock, and the README, in the plain characters the
+# templates use. The changelog is the one changelog_of names.
+sync_paths='^(\.github/workflows/knowledge-[a-z]+\.yaml|\.github/PULL_REQUEST_TEMPLATE/knowledge-[a-z]+\.md|\.lokf/scripts/knowledge-[a-z]+\.(sh|py)|\.lokf/m365/[A-Za-z0-9._-]+|\.lokf/(schema/)?domain\.yaml|\.lokf/schema/(run-record|lokf)\.yaml|\.lokf/\.gitattributes|\.lokf/\.gitignore|\.lokf/justfile|\.lokf/pyproject\.toml|\.lokf/uv\.lock|\.lokf/README\.md|(ktl-)?website/.+)$'
 site_paths='^(ktl-)?website/'
 owned_paths='^(ktl-)?website/(site\.toml|README\.md|assets/css/custom\.css)$'
 plain_path='^[]A-Za-z0-9._/@+[-]+$'
+
+# The lines a staged change takes out of a file and puts in, each with its
+# - or +, read after the first hunk header, so a line of the file that
+# starts like a diff's header still counts: <file>.
+staged_lines() { git diff --cached -U0 -- "$1" | awk 'body && /^[-+]/ { print; next } /^@@/ { body = 1 }'; }
 
 # --apply, for knowledge-sync.yaml's privileged job, which trusts nothing the
 # patch's maker decided. The patch may edit and add plain files on the paths
@@ -502,7 +570,7 @@ apply_patch() {
   # at <tag>'s version, and the other three only rise. The packages are
   # fixed by name; the versions are resolved again from the index below.
   if ! git diff --cached --quiet -- "$pyproject"; then
-    lines="$(git diff --cached -U0 -- "$pyproject" | grep -E '^[-+]' | grep -vE '^(---|\+\+\+) ' || true)"
+    lines="$(staged_lines "$pyproject")"
     if printf '%s\n' "$lines" | sed 's/^[-+]//' | grep -vqE "$pin_re|$floor_re|$lokf_re|$just_re"; then
       git reset --quiet --hard
       die "the patch changes $pyproject on a line other than the ktl pin, requires-python, or the lokf and rust-just dependencies"
@@ -536,6 +604,21 @@ apply_patch() {
       git reset --quiet --hard
       die "the patch lowers a line of $pyproject that the sync only raises: $(bare_dep "$gone") to $(bare_dep "$came")"
     done
+  fi
+  # The README: the floored rule's one line, in place of another. Both are
+  # list items whose one link is LOKF's schema, and the new one links a
+  # commit and names the lokf floor the patch leaves. Nothing here can tell
+  # whether the commit is the one that release's tag names, so the pull
+  # request does not say so.
+  if ! git diff --cached --quiet -- "$readme"; then
+    lines="$(staged_lines "$readme")"
+    if [[ "$(git diff --cached -U0 -- "$readme" | grep -c '^@@')" != 1 ]] \
+       || [[ "$(printf '%s\n' "$lines" | grep -c '^-')" != 1 || "$(printf '%s\n' "$lines" | grep -c '^+')" != 1 ]] \
+       || ! link_item "$(printf '%s\n' "$lines" | sed -n 's/^-//p')" \
+       || ! floored_line "$(printf '%s\n' "$lines" | sed -n 's/^+//p')" "$(lokf_floor "$pyproject")"; then
+      git reset --quiet --hard
+      die "the patch changes $readme other than the floored rule does: one list item linking LOKF's schema alone, in place of another, at a commit, naming the lokf floor"
+    fi
   fi
   if ! git diff --cached --quiet -- "$pyproject" "$lock"; then
     if ! command -v uv >/dev/null 2>&1; then
@@ -766,13 +849,39 @@ held_section() {
   echo "Without gh, the artifact is on the run's page: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID:-}."
 }
 
+# Read this repository with the token before the push, which refuses a bad
+# token without saying why: <token>. Stop when GitHub refuses the token,
+# with 401, or the token cannot see the repository, with 403 or 404; leave
+# any other answer to the push. For a personal access token, set
+# token_expiry and token_days from the expiry GitHub sends.
+token_check() {
+  local out status when secs
+  token_expiry="" token_days=""
+  out="$(GH_TOKEN="$1" gh api "repos/${GITHUB_REPOSITORY}" --include --jq .full_name 2>/dev/null | tr -d '\r')" || true
+  status="$(printf '%s\n' "$out" | sed -n '1s|^HTTP/[0-9.]* \([0-9]*\).*|\1|p')"
+  case "$status" in
+    401)
+      echo "::error::GitHub refused KNOWLEDGE_SYNC_TOKEN (HTTP 401): the token has expired, was revoked or was set wrong. Make a new one as the sidecar's references/automation.md says, and set it in the knowledge-sync Environment."
+      return 1 ;;
+    403|404)
+      echo "::error::KNOWLEDGE_SYNC_TOKEN cannot read ${GITHUB_REPOSITORY} (HTTP $status). Give the token this repository, with Contents, Pull requests and Workflows set to read and write."
+      return 1 ;;
+  esac
+  [[ "$1" == github_pat_* || "$1" == ghp_* ]] || return 0
+  when="$(printf '%s\n' "$out" | sed -n 's/^[Gg]it[Hh]ub-[Aa]uthentication-[Tt]oken-[Ee]xpiration: *//p')"
+  [[ -n "$when" ]] || return 0
+  secs="$(date -u -d "$when" +%s 2>/dev/null)" || return 0
+  token_expiry="$(date -u -d "@$secs" +%Y-%m-%d)"
+  token_days=$(( (secs - $(date -u +%s)) / 86400 ))
+}
+
 # The `publish` job, with the token: commit the staged change, push the
 # branch, and open or refresh the pull request: <tag>. The body comes from
 # the staged change and the default branch's checklist, never from the
 # `sync` job. Without the token the run succeeds with the patches attached.
 workflow_publish() {
   local tag="$1" token="${SYNC_TOKEN:-}" from="${SYNC_FROM:-}" open="${SYNC_OPEN_PR:-}" open_tag="${SYNC_OPEN_TAG:-}"
-  local declined="${SYNC_DECLINED_PR:-}" lease="${SYNC_LEASE:-}"
+  local declined="${SYNC_DECLINED_PR:-}" lease="${SYNC_LEASE:-}" token_expiry="" token_days="" expiry_line=""
   local held="$RUNNER_TEMP/workflows.patch" heldmd="$RUNNER_TEMP/held.md" body="$RUNNER_TEMP/body.md"
   local subject="chore(sidecar): sync copies and skills pin from $tag"
   local bt='`' staged=1 link copies added url base changelog
@@ -796,10 +905,20 @@ workflow_publish() {
     echo "::warning::KNOWLEDGE_SYNC_TOKEN is not set, so no pull request was opened; the patch is attached to this run."
     return 0
   fi
+  token_check "$token" || return 1
+  if [[ -n "$token_expiry" ]]; then
+    expiry_line="${bt}KNOWLEDGE_SYNC_TOKEN${bt} expires on $token_expiry."
+    if [[ "$token_days" -le 14 ]]; then
+      expiry_line="**$expiry_line** Make a new one before then, as the sidecar's references/automation.md says."
+      echo "::warning::KNOWLEDGE_SYNC_TOKEN expires on $token_expiry; make a new one before then."
+    fi
+    { echo; echo "$expiry_line"; } >> "$GITHUB_STEP_SUMMARY"
+  fi
   link="$repo_url/blob/$tag/CHANGELOG.md"
   [[ -z "$from" || "$from" == "$tag" ]] || link="$repo_url/compare/$from...$tag"
-  # The copies are the staged files other than the changelog and the pin's.
-  copies="$(git -c core.quotePath=false diff --cached --name-status | awk -F'\t' -v p="$pyproject" -v l="$lock" -v c="$changelog" '$1 == "M" && $2 != c && $2 != p && $2 != l { print $2 }')"
+  # The copies are the staged files other than the changelog, the pin's
+  # and the README, where the sync writes one line.
+  copies="$(git -c core.quotePath=false diff --cached --name-status | awk -F'\t' -v p="$pyproject" -v l="$lock" -v c="$changelog" -v r="$readme" '$1 == "M" && $2 != c && $2 != p && $2 != l && $2 != r { print $2 }')"
   added="$(git -c core.quotePath=false diff --cached --name-status | awk -F'\t' '$1 == "A" { print $2 }')"
   {
     if [[ -n "$from" && "$from" != "$tag" ]]; then
@@ -818,6 +937,9 @@ workflow_publish() {
     if [[ -n "$added" ]]; then
       echo; echo "Added, because a file here needs it:"; echo
       printf '%s\n' "$added" | sed "s/.*/- ${bt}&${bt}/"
+    fi
+    if ! git diff --cached --quiet -- "$readme"; then
+      echo; echo "In ${bt}$readme${bt}, the sync changes one line, the link to LOKF's schema for a reader without Python. The rest of the file is this repository's own."
     fi
     echo
     if [[ -n "$from" && "$from" != "$tag" ]]; then
@@ -838,8 +960,14 @@ workflow_publish() {
       echo "There is no $changelog here, so no entry was written."
     elif git diff --cached --quiet -- "$changelog"; then
       echo "$changelog is unchanged: it has the entry already, or it has no Unreleased heading, in which case add the entry by hand."
+    elif [[ "$(staged_lines "$changelog" | grep -c '^-' || true)" != 0 ]]; then
+      echo "$changelog has the entry under its Unreleased heading, where it replaces what earlier syncs wrote."
     else
       echo "$changelog has the entry under its Unreleased heading and Changed."
+    fi
+    if [[ -n "$expiry_line" ]]; then
+      echo
+      echo "$expiry_line"
     fi
     echo
     if [[ -n "$declined" ]]; then
@@ -1048,7 +1176,9 @@ main() {
 
   # The branch starts from origin's default branch and tracks nothing, so a
   # plain push goes to a branch of the same name. In place, only the sync's
-  # own files need to be as committed, so the diff is the sync's alone.
+  # own files need to be as committed, so the diff is the sync's alone. The
+  # README is the host's but for one line, and the diff is taken from the
+  # file as it stands, so it may hold changes of its own.
   local dirty
   if [[ "$dry" -eq 1 ]]; then
     :
@@ -1067,7 +1197,7 @@ main() {
     status_lines="$(git -C "$host" -c core.quotePath=false status --porcelain --untracked-files=no | sed 's/^.. //; s/.* -> //' \
       | awk -v p="$prefix" 'p == "" { print; next } index($0, p) == 1 { print substr($0, length(p) + 1) }' \
       | SITE="$site_now" ANY="$site_paths" OWNED="$owned_paths" awk '$0 ~ ENVIRON["ANY"] && (ENVIRON["SITE"] == "" || index($0, ENVIRON["SITE"] "/") != 1 || $0 ~ ENVIRON["OWNED"]) { next } { print }')"
-    dirty="$({ printf '%s\n' "$status_lines" | grep -E "$sync_paths"; printf '%s\n' "$status_lines" | grep -xF -- "$(changelog_of "$host")"; } 2>/dev/null | sort -u || true)"
+    dirty="$({ printf '%s\n' "$status_lines" | grep -E "$sync_paths" | grep -vxF -- "$readme"; printf '%s\n' "$status_lines" | grep -xF -- "$(changelog_of "$host")"; } 2>/dev/null | sort -u || true)"
     if [[ -n "$dirty" ]]; then
       echo "   uncommitted changes to the sync's own files in $host: commit or stash them first, so the diff is the sync's alone; skipped:" >&2
       printf '%s\n' "$dirty" | sed 's/^/      /' >&2
@@ -1213,7 +1343,7 @@ main() {
   # Read the manifest as data, in the release's order. A copy path must stay
   # in the host's tree and use the templates' plain characters. An unknown
   # rule is kept to report; a line with a field missing stops the sync.
-  local pairs=() titled=() pinned_pairs=() always=() needs=() unknown=() rule a b rest line
+  local pairs=() titled=() pinned_pairs=() core_pairs=() floored_pairs=() always=() needs=() unknown=() rule a b rest line
   while IFS= read -r line; do
     line="${line%%#*}"
     read -r rule a b rest <<< "$line" || true
@@ -1224,7 +1354,7 @@ main() {
     esac
     [[ -n "$a" && -n "$b" ]] || die "$tag's $manifest has a $rule line with a field missing: $line"
     case "$rule" in
-      copy|titled|pinned)
+      copy|titled|pinned|core|floored)
         if [[ ! "$b" =~ ^[A-Za-z0-9._/@+-]+$ || "$b" == /* || "$b" == *..* || "$a" == /* || "$a" == *..* ]]; then
           die "$tag's $manifest names a path outside the host, or with a character no template uses: $line"
         fi
@@ -1235,6 +1365,16 @@ main() {
         if [[ "$rule" == pinned ]]; then
           [[ "$b" == "$pyproject" ]] || die "$tag's $manifest has a pinned line for $b, and the sync writes the pin's lines into $pyproject alone"
           pinned_pairs+=("$a")
+          continue
+        fi
+        if [[ "$rule" == core ]]; then
+          [[ "$b" =~ $sync_paths ]] || die "$tag's $manifest has a core line for $b, a path the sync may not write"
+          core_pairs+=("$a:$b")
+          continue
+        fi
+        if [[ "$rule" == floored ]]; then
+          [[ "$b" == "$readme" ]] || die "$tag's $manifest has a floored line for $b, and the sync writes the schema link into $readme alone"
+          floored_pairs+=("$a:$b")
           continue
         fi
         pairs+=("$a:$b")
@@ -1402,6 +1542,99 @@ main() {
     rm -f "$want"
   done
 
+  # The core rule. The lock pins a lokf release, and the host's copy of LOKF
+  # core is that release's file, installed as data as the ktl package is. A
+  # host that lacks the copy has no domain vocabulary that imports one, and
+  # gets none. The package is installed once, for the first copy the host
+  # carries. A copy at the pinned version that still differs was edited
+  # here, and is reported as a local edit.
+  local cored=() core_edited=() core_left=() lokf_version="" lokf_dir="" lokf_why="" have_version
+  for pair in ${core_pairs[@]+"${core_pairs[@]}"}; do
+    src="${pair%%:*}"; dst="${pair##*:}"
+    [[ -f "$host/$dst" ]] || continue
+    if [[ -z "$lokf_dir$lokf_why" ]]; then
+      req="$work/lokf.txt"
+      locked "$proj" lokf > "$req"
+      lokf_version="$(sed -nE 's/^lokf==([0-9A-Za-z.+!-]+).*/\1/p' "$req" | head -n 1)"
+      if [[ -z "$lokf_version" ]]; then
+        lokf_why="$lock names no lokf release"
+      elif [[ -z "$source" ]] && ! grep -q -- '--hash=sha256:' "$req"; then
+        lokf_why="$lock holds no hash for lokf==$lokf_version"
+      elif said="$(fetch "$req" "$work/lokf" 2>&1)"; then
+        lokf_dir="$work/lokf"
+      else
+        lokf_why="lokf==$lokf_version could not be installed as data ($(printf '%s' "$said" | tr '\n' ' ' | cut -c1-200))"
+      fi
+    fi
+    if [[ -n "$lokf_why" ]]; then
+      core_left+=("$dst: $lokf_why")
+    elif [[ ! -f "$lokf_dir/$src" ]]; then
+      core_left+=("$dst: lokf $lokf_version carries no $src")
+    elif cmp -s "$lokf_dir/$src" "$host/$dst"; then
+      same+=("$dst")
+    else
+      have_version="$(sed -nE 's/^version:[[:space:]]*["'"'"']?([^"'"'"'[:space:]]+).*/\1/p' "$host/$dst" | head -n 1)"
+      put "$lokf_dir/$src" "$dst"
+      if [[ "$have_version" == "$lokf_version" ]]; then
+        core_edited+=("$dst")
+      else
+        cored+=("$dst|${have_version:-another release}|$lokf_version")
+      fi
+    fi
+  done
+
+  # The floored rule. The README links LOKF's schema, for a reader without
+  # Python, at the commit tagged with the lokf floor. Where the host's floor
+  # is the release's once the pinned rule has run, a link that is not the
+  # template's gets the template's line, and the rest of the file stays the
+  # host's, line endings too. The line goes only over a list item of its
+  # own, as the template's is. Only a person can look up the commit for
+  # another floor, so a link that does not name that floor's commit is
+  # reported.
+  local linked=() link_left=() t_floor h_floor t_line hits at h_line h_ref nl
+  h_floor="$(lokf_floor "$proj/pyproject.toml")"
+  for pair in ${floored_pairs[@]+"${floored_pairs[@]}"}; do
+    src="${pair%%:*}"; dst="${pair##*:}"
+    [[ -f "$host/$dst" && -f "$new_t/$src" && ${#pinned_pairs[@]} -gt 0 ]] || continue
+    t_floor="$(lokf_floor "$new_t/${pinned_pairs[0]}")"
+    t_line="$(grep -E "$schema_link_re" "$new_t/$src" || true)"
+    # Check 11b of the skills' contract holds the template to this line.
+    if [[ "$t_line" == *$'\n'* ]] || ! floored_line "$t_line" "$t_floor"; then continue; fi
+    if [[ -L "$host/$dst" ]]; then
+      link_left+=("$dst: it is a link, and the sync writes plain files alone")
+      continue
+    fi
+    hits="$(grep -nE "$schema_link_re" "$host/$dst" || true)"
+    [[ -n "$hits" ]] || continue
+    if [[ "$hits" == *$'\n'* ]]; then
+      link_left+=("$dst: it links LOKF's schema more than once, and the sync writes one link")
+      continue
+    fi
+    at="${hits%%:*}"; h_line="${hits#*:}"; h_line="${h_line%$'\r'}"
+    h_ref="$(link_ref "$h_line")"
+    if [[ "$h_floor" != "$t_floor" ]]; then
+      # The host's own floor, above the release's, or a lokf line the pinned
+      # rule left alone and reported.
+      if [[ -n "$h_floor" ]] && ! { [[ "$h_ref" =~ ^[0-9a-f]{40}$ ]] && names_release "$h_line" "$h_floor"; }; then
+        link_left+=("$dst: the lokf floor here is $h_floor and the release's is $t_floor, so move the link to the commit tagged v$h_floor, as ktl-librarian's references/audit.md shows")
+      fi
+      continue
+    fi
+    if [[ "$h_ref" == "$(link_ref "$t_line")" ]] && names_release "$h_line" "$t_floor"; then continue; fi
+    if ! link_item "$h_line"; then
+      link_left+=("$dst: its link to LOKF's schema is not a list item of its own, the one line the sync writes over, so move the link to the commit tagged v$t_floor, as ktl-librarian's references/audit.md shows")
+      continue
+    fi
+    nl=1; [[ -z "$(tail -c 1 "$host/$dst")" ]] || nl=0
+    LINE="$t_line" awk -v n="$at" -v nl="$nl" '
+      NR > 1 { print prev }
+      { prev = $0 }
+      FNR == n { cr = sub(/\r$/, "", prev); prev = ENVIRON["LINE"] (cr ? "\r" : "") }
+      END { printf "%s", prev; if (nl) print "" }' "$host/$dst" > "$work/floored.md"
+    put "$work/floored.md" "$dst"
+    linked+=("$dst|$t_floor")
+  done
+
   # The site: every template is synced, and a missing one added.
   local website=0 site rel skip o new_w="$new_dir/$website_in" old_w=""
   [[ -z "$old_dir" ]] || old_w="$old_dir/$website_in"
@@ -1508,6 +1741,14 @@ main() {
   done
   for f in ${same[@]+"${same[@]}"}; do echo "   same     $f"; done
   for f in ${added[@]+"${added[@]}"}; do echo "   added    $f"; done
+  for f in ${cored[@]+"${cored[@]}"}; do
+    IFS='|' read -r dst was want <<< "$f"
+    echo "   core     $dst: LOKF core from lokf $want, the release $lock pins, in place of the older one from $was"
+  done
+  for f in ${core_edited[@]+"${core_edited[@]}"}; do echo "   local    $f differed from lokf $lokf_version's lokf.yaml, a local edit; the release's file is written in its place"; done
+  for f in ${core_left[@]+"${core_left[@]}"}; do echo "   core     ${f%%: *} left as it is: ${f#*: }"; done
+  for f in ${linked[@]+"${linked[@]}"}; do echo "   link     ${f%%|*}: LOKF's schema at the commit tagged v${f##*|}, the lokf floor"; done
+  for f in ${link_left[@]+"${link_left[@]}"}; do echo "   link     ${f%%: *} left as it is: ${f#*: }"; done
   for f in ${absent[@]+"${absent[@]}"}; do echo "   absent   $f (never installed here: ktl-sidecar's Step 5 decides, not this script)"; done
   for f in ${withheld[@]+"${withheld[@]}"}; do echo "   absent   $f (not added: .lokf/ is gitignored, and a workflow needs the bundle on a remote branch, as ktl-sidecar's Step 5 says)"; done
   for f in ${pins_only[@]+"${pins_only[@]}"}; do echo "   pins     $f differed only on its action pins, which Dependabot bumped here first; the template's pins are back until the skills repository bumps them"; done
@@ -1540,7 +1781,7 @@ main() {
     echo "   website  the site's copies are synced; build it there to check: bash $site/scripts/build.sh"
   fi
 
-  if [[ ${#copied[@]} -eq 0 && ${#added[@]} -eq 0 && ${#overwrote[@]} -eq 0 && ${#lock_files[@]} -eq 0 ]]; then
+  if [[ ${#copied[@]} -eq 0 && ${#added[@]} -eq 0 && ${#overwrote[@]} -eq 0 && ${#cored[@]} -eq 0 && ${#core_edited[@]} -eq 0 && ${#linked[@]} -eq 0 && ${#lock_files[@]} -eq 0 ]]; then
     if [[ "$branch_mode" -eq 1 ]]; then
       git -C "$host" switch --quiet "$previous" && git -C "$host" branch --quiet -D "$branch"
       echo "   nothing to sync; back on $previous, and $branch removed"
@@ -1552,48 +1793,45 @@ main() {
     return 0
   fi
 
-  # The changelog entry, from what the sync did. The link compares the two
-  # pins. "No plugin change" is added for an Obsidian plugin, whose root
-  # manifest.json names minAppVersion.
-  local link tail="" entry list=() i changelog_line changelog
+  # The link compares the two pins, for the report.
+  local link entry_link earlier="" from_re='/compare/(v[0-9]+\.[0-9]+\.[0-9]+)\.\.\.v' tail="" entry changelog_line changelog
   if [[ -n "$old_pin" && "$old_pin" != "$tag" ]]; then
     link="$repo_url/compare/$old_pin...$tag"
   else
     link="$repo_url/blob/$tag/CHANGELOG.md"
   fi
+  # The changelog entry is one sentence that names the release; the report
+  # and the pull request list the files. It replaces what earlier syncs
+  # wrote under Unreleased, and its link starts where the first of those
+  # did, so the host's next release carries one entry for every release
+  # since its last. "No plugin change" is added for an Obsidian plugin,
+  # whose root manifest.json names minAppVersion.
+  changelog="$(changelog_of "$host")"
+  [[ ! -f "$host/$changelog" ]] || earlier="$(own_entry "$host/$changelog")"
+  entry_link="$link"
+  if [[ "$earlier" =~ $from_re && "${BASH_REMATCH[1]}" != "$tag" ]]; then
+    entry_link="$repo_url/compare/${BASH_REMATCH[1]}...$tag"
+  elif [[ -n "$earlier" ]]; then
+    entry_link="$repo_url/blob/$tag/CHANGELOG.md"
+  fi
   if [[ -f "$host/manifest.json" ]] && grep -q '"minAppVersion"' "$host/manifest.json"; then
     tail=" No plugin change."
   fi
-  # A list of paths in code spans, joined with commas and a last "and".
-  joined() {
-    local out="" k=1 n=$#
-    for f in "$@"; do
-      if [[ "$k" -eq 1 ]]; then out="\`$f\`"; elif [[ "$k" -eq "$n" ]]; then out+=" and \`$f\`"; else out+=", \`$f\`"; fi
-      k=$((k + 1))
-    done
-    printf '%s' "$out"
-  }
-  local local_tail=""
-  if [[ ${#overwrote[@]} -gt 0 ]]; then
-    local_tail=" The sync also wrote the template over a local edit of $(joined "${overwrote[@]}")."
-  fi
-  if [[ ${#copied[@]} -eq 0 && ${#added[@]} -eq 0 ]]; then
-    entry="- **The skills pin is at Knowledge Trust Ladder [$tag]($link).** None of the sidecar copies this repository carries changed.$local_tail$tail"
-    [[ ${#overwrote[@]} -eq 0 ]] || entry="- **The skills pin is at Knowledge Trust Ladder [$tag]($link).**$local_tail$tail"
-  else
-    for f in ${copied[@]+"${copied[@]}"} ${added[@]+"${added[@]}"}; do list+=("${f%% (*}"); done
-    entry="- **The sidecar copies and the skills pin are at Knowledge Trust Ladder [$tag]($link).** The release changed $(joined "${list[@]}") here.$local_tail$tail"
-  fi
+  entry="- **The sidecar copies and the skills pin are at Knowledge Trust Ladder [$tag]($entry_link).**$tail"
+  local cores=()
+  for f in ${cored[@]+"${cored[@]}"}; do cores+=("${f%%|*}"); done
+  for f in ${core_edited[@]+"${core_edited[@]}"}; do cores+=("$f"); done
   local changed=()
   for f in ${copied[@]+"${copied[@]}"} ${overwrote[@]+"${overwrote[@]}"}; do changed+=("$f"); done
   for f in ${added[@]+"${added[@]}"}; do changed+=("${f%% (*}"); done
+  for f in ${cores[@]+"${cores[@]}"}; do changed+=("$f"); done
+  for f in ${linked[@]+"${linked[@]}"}; do changed+=("${f%%|*}"); done
   for f in ${lock_files[@]+"${lock_files[@]}"}; do changed+=("$f"); done
-  changelog="$(changelog_of "$host")"
   if [[ "$ignored" -eq 1 ]]; then
     changelog_line="$changelog gets no entry: .lokf/ is gitignored, so the repository does not hold the sidecar the entry is about."
   elif [[ ! -f "$host/$changelog" ]]; then
     changelog_line="There is no $changelog here, so no entry was written."
-  elif grep -qF "[$tag]($link)" "$host/$changelog"; then
+  elif grep -qF "Knowledge Trust Ladder [$tag](" "$host/$changelog"; then
     changelog_line="$changelog already has the entry for $tag."
   else
     # Written in a copy first, so a dry run leaves the file and the diff
@@ -1604,6 +1842,7 @@ main() {
     if add_entry "$work/after/$changelog" "$entry"; then
       [[ "$dry" -eq 1 ]] || cat "$work/after/$changelog" > "$host/$changelog"
       changelog_line="$changelog has the entry, under its Unreleased heading and Changed."
+      [[ -z "$earlier" ]] || changelog_line="$changelog has the entry under its Unreleased heading, where it replaces what earlier syncs wrote."
       changed+=("$changelog")
     else
       rm -f "$work/before/$changelog" "$work/after/$changelog"
@@ -1710,6 +1949,20 @@ main() {
     if [[ ${#withheld[@]} -gt 0 ]]; then
       echo; echo "Not added, since \`.lokf/\` is gitignored here and a workflow needs the bundle on a remote branch:"; echo
       for f in "${withheld[@]}"; do echo "- \`$f\`"; done
+    fi
+    if [[ ${#cored[@]} -gt 0 || ${#core_edited[@]} -gt 0 || ${#core_left[@]} -gt 0 ]]; then
+      echo; echo "LOKF core, which the domain vocabulary imports, from the lokf release \`$lock\` pins:"; echo
+      for f in ${cored[@]+"${cored[@]}"}; do
+        IFS='|' read -r dst was want <<< "$f"
+        echo "- \`$dst\`: the file of lokf $want, in place of the older one from $was"
+      done
+      for f in ${core_edited[@]+"${core_edited[@]}"}; do echo "- \`$f\`: the file of lokf $lokf_version, in place of a copy that differed from it, a local edit"; done
+      for f in ${core_left[@]+"${core_left[@]}"}; do echo "- \`${f%%: *}\`: left as it is, since ${f#*: }"; done
+    fi
+    if [[ ${#linked[@]} -gt 0 || ${#link_left[@]} -gt 0 ]]; then
+      echo; echo "The link to LOKF's schema for a reader without Python, at the commit tagged with the \`lokf\` floor:"; echo
+      for f in ${linked[@]+"${linked[@]}"}; do echo "- \`${f%%|*}\`: the commit tagged v${f##*|}"; done
+      for f in ${link_left[@]+"${link_left[@]}"}; do echo "- \`${f%%: *}\`: left as it is, since ${f#*: }"; done
     fi
     if [[ ${#unknown[@]} -gt 0 ]]; then
       echo; echo "Left for the next sync, since this copy of knowledge-sync.sh does not know their rule:"; echo

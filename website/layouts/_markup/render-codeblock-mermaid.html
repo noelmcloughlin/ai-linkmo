@@ -1,3 +1,7 @@
 {{- /* A box of its own holds the diagram's Enlarge button beside the drawing, which Mermaid writes over the pre's text. */ -}}
 <div class="diagram"{{ partial "own.html" . }}><pre class="mermaid" data-pagefind-ignore{{ partial "own.html" . }}>{{ .Inner | htmlEscape | safeHTML }}</pre></div>
 {{- .Page.Store.Set "hasMermaid" true -}}
+{{- /* Mermaid's tiny build draws no mindmap and no architecture diagram, and shows an error in its place: the build's log names the page. The diagram's kind is its first word, after any frontmatter and %% lines. */ -}}
+{{- with .Inner | replaceRE `(?s)\A\s*---\n.*?\n---[ \t]*\n` "" | replaceRE `\A(\s*%%[^\n]*\n)+` "" | findRE `\A\s*(mindmap|architecture)` -}}
+  {{- if hasPrefix (site.Params.vendor.mermaid.npm | default "") "@mermaid-js/tiny@" }}{{ warnf "%s: Mermaid's tiny build draws no %s diagram; site.toml's params.vendor.mermaid names the whole package, as the skill's references/customising.md says" $.Page.Path (index . 0 | strings.TrimSpace) }}{{ end -}}
+{{- end -}}

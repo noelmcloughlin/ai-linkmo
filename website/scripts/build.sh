@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Builds the knowledge website. Hugo and Pagefind come from PyPI through uv,
-# at the versions and hashes uv.lock holds, so the build needs bash, git and
-# uv, and no Node.js. Behind a package mirror, scripts/uv-env.sh installs the
-# same files from the index uv reads.
+# at the versions and hashes uv.lock holds, and the libraries the pages run
+# from the npm registry through npm, at the versions and hashes hugo.toml
+# holds, so the build needs bash, git, uv and npm. Behind a package mirror,
+# scripts/uv-env.sh installs the same files from the index uv reads, and npm
+# reads the registry an .npmrc names.
 #
 #   scripts/build.sh           dist/, with its raw HTML cleaned, the search
 #                              index, and every link between its pages checked
@@ -30,6 +32,8 @@ if grep -qE '<(REPO|PROJ|SITE)_[A-Z]+>' site.toml; then
   exit 1
 fi
 
+# The libraries the pages run, which assets/vendor/ keeps once fetched.
+bash scripts/vendor.sh
 bash scripts/prepare.sh
 config=hugo.toml,site.toml
 # The mounts of a source folder, which prepare.sh writes when site.toml names one.

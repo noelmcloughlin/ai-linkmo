@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.11"
 resolution-markers = [
     "python_full_version >= '3.14'",
@@ -20,7 +20,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "ktl", specifier = "==0.75.0" },
+    { name = "ktl", specifier = "==0.77.0" },
     { name = "lokf", extras = ["build", "shacl"], specifier = ">=0.11.0" },
     { name = "rust-just", specifier = "==1.59.0" },
 ]
@@ -776,11 +776,11 @@ wheels = [
 
 [[package]]
 name = "ktl"
-version = "0.75.0"
+version = "0.77.0"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/01/35/b3f06a3f59a5000b6e89a06c99d8fb0365f8c0cb9e68fb67a9f46687083d/ktl-0.75.0.tar.gz", hash = "sha256:aadc5fc2406a8352e14fea09cfb937757dcd1c2e4ed0a566c7739d2015257d9c", size = 928993, upload-time = "2026-12-09T16:26:55.328Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/1d/32/39f8e211dae14af68d8f1d4b0392497838443cd9dc77b2d3eea8c4191d58/ktl-0.77.0.tar.gz", hash = "sha256:138fb260caa57cc7eaffb7d149a59f00e36d682474cb19342dd4e4d632334128", size = 940438, upload-time = "2026-12-15T10:44:56.136Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/9f/ef/3610692490db720678e63abf2fb70325a0a018a44dde85ec648b82c8913a/ktl-0.75.0-py3-none-any.whl", hash = "sha256:62a51ed2bda41d02b4fd8774a2d8a2309d2c1c5fe0292d3a23edc0a70166b820", size = 1051428, upload-time = "2026-12-09T16:26:53.446Z" },
+    { url = "https://files.pythonhosted.org/packages/2a/eb/a51a190531c243ce2dedd0c56e7a313109bc87cb1b2151404cb1c855ac92/ktl-0.77.0-py3-none-any.whl", hash = "sha256:321f2acf03f00fb257b15cb3f58159a3db4e18275430c2c2b05d66fffd0ea523", size = 1064051, upload-time = "2026-12-15T10:44:54.423Z" },
 ]
 
 [[package]]
