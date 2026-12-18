@@ -3,8 +3,8 @@
 # committed: the four files `lokf export` writes, the pages gen-doc writes for
 # a LinkML schema, and the trust labels and health line knowledge-report.sh
 # prints. It also writes the repository's tags, and the data as SQLite
-# databases. Hugo reads everything else from the repository through the
-# mounts in hugo.toml.
+# databases, and copies the exhibit's pages. Hugo reads everything else from
+# the repository through the mounts in hugo.toml.
 #
 # Any step that fails stops the build: a site with no labels would show every
 # concept as unchecked.
@@ -51,6 +51,24 @@ if [ -n "$source" ]; then
     -e "s#^source = \"\.\./docs\"#source = \"../$source/docs\"#" \
     -e "s#^source = \"\.\./CHANGELOG\.md\"#source = \"../$source/CHANGELOG.md\"#" \
     -e "s#^source = \"\.\./\.assets\"#source = \"../$source/.assets\"#" >"$out/source.toml"
+fi
+
+# The exhibit the home page leads with: finished pages of the repository's
+# own, found by their card, a file named exhibit.json. site.toml's exhibit
+# names the card where there are several, and "none" leaves it out. The card's
+# build command runs in the card's folder when its pages are not there.
+exhibit=$(value exhibit)
+if [ "$exhibit" != none ]; then
+  found=$("${tool[@]}" python -I "$here/scripts/exhibit.py" find "$root" "$(basename "$here")" "$exhibit")
+  card=$(sed -n 's/^card=//p' <<<"$found")
+  build=$(sed -n 's/^build=//p' <<<"$found")
+  if [ -n "$build" ]; then
+    echo "prepare.sh: building the exhibit of $card with \`$build\`"
+    (cd "$root/$(dirname "$card")" && bash -c "$build")
+  fi
+  if [ -n "$card" ]; then
+    "${tool[@]}" python -I "$here/scripts/exhibit.py" copy "$root" "$card" "$out"
+  fi
 fi
 
 # The bundle's own tools: lokf, and the LinkML it is built on, installed as
