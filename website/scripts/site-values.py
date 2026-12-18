@@ -14,7 +14,7 @@ import sys
 import tomllib
 import unicodedata
 
-KEYS = ("repo", "branch", "source", "linkml", "schema", "schemaProject", "browse", "browseBuild")
+KEYS = ("repo", "branch", "source", "linkml", "schema", "schemaProject", "browse", "browseBuild", "exhibit")
 
 
 def main(path: str) -> int:
