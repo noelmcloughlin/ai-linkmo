@@ -35,6 +35,10 @@ updates:
   # see the ktl-librarian skill's own "check sidecar tooling versions" step.
   - package-ecosystem: "uv"
     directory: "/.lokf"
+    # The ktl pin moves with the KTL template copies, in knowledge-sync.yaml's
+    # pull request, never alone.
+    ignore:
+      - dependency-name: ktl
     schedule:
       interval: "weekly"
     commit-message:
