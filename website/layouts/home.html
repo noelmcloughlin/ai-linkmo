@@ -1,6 +1,21 @@
 {{ define "main" }}
 <article class="prose">
-  {{- with and (not (resources.Get "gendoc/core.txt")) (site.GetPage "/schema") }}
+  {{- with os.FileExists "generated/exhibit.json" }}
+  {{- /* An exhibit of the repository's own, found by its card, leads in place of the schema. */ -}}
+  {{- $card := os.ReadFile "generated/exhibit.json" | transform.Unmarshal }}
+  <details class="hero" open data-pagefind-ignore>
+    <summary class="eyebrow">On exhibit{{ with $card.kind }} · {{ . }}{{ end }}</summary>
+    <p class="hero__title"><a href="{{ "exhibit/" | relURL }}">{{ $card.title }}</a></p>
+    <p class="hero__lead">{{ $card.lead }}</p>
+    {{- with append $card.links $card.counts }}
+    <ul class="hero__counts">
+      {{- range . }}
+      <li><a href="{{ printf "exhibit/#%s" .page | relURL }}">{{ with .number }}<b>{{ . }}</b> {{ end }}<span>{{ .label }}</span></a></li>
+      {{- end }}
+    </ul>
+    {{- end }}
+  </details>
+  {{- else with and (not (resources.Get "gendoc/core.txt")) (site.GetPage "/schema") }}
   {{- /* A repository that holds a LinkML schema of its own leads with it: the schema is what the visitor came to see. Each count of its elements links the page of that kind. The lead folds away under its first line, and site.js keeps it as the reader left it. LOKF core, shown when the repository holds no schema, is a line of the bundle's part of the navigation. */ -}}
   <details class="hero" open data-pagefind-ignore>
     <summary class="eyebrow">On exhibit · LinkML schema</summary>

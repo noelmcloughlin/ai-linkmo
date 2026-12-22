@@ -32,7 +32,8 @@
 #   - It exits 0 on success, whether or not it changed anything: the workflow
 #     diffs the working tree to decide on a pull request. When the caller
 #     allows a skip, a run that knowledge-report.sh finds quiet exits 0
-#     before the agent is called.
+#     before the agent is called, and one in which work waited but the
+#     agent wrote no patch file exits 0 with a warning annotation.
 #   - An agent that exits with an error fails the run with that status, and
 #     nothing it wrote is applied. The status goes to the file
 #     KNOWLEDGE_AGENT_STATUS_OUT names, for the run record.
@@ -430,12 +431,13 @@ main() {
   # agent is called. knowledge-report.sh decides, on the checkout before any
   # agent has touched it. Anything but a clear "quiet" runs the agent: work
   # waiting, no history, or a report script too old to know the command.
+  local waiting=""
   if [ "${KNOWLEDGE_SKIP_QUIET:-}" = true ] && [ -f .lokf/scripts/knowledge-report.sh ]; then
     local verdict rc=0
     verdict="$(bash .lokf/scripts/knowledge-report.sh quiet 2>/dev/null)" || rc=$?
     case "$rc" in
       0) echo "knowledge-librarian: $verdict - the agent is not run this time"; return 0 ;;
-      1) echo "knowledge-librarian: $verdict" ;;
+      1) echo "knowledge-librarian: $verdict"; waiting="$verdict" ;;
       *) echo "knowledge-librarian: knowledge-report.sh could not say whether this run is quiet, so the agent runs" ;;
     esac
   fi
@@ -539,6 +541,13 @@ main() {
     fi
   else
     echo "knowledge-librarian: the agent wrote no .lokf/patch.yaml, so the bundle is unchanged"
+    # The agent ran because work waited, and it left nothing, so the run
+    # ends green with nothing done. The annotation puts that on the run's
+    # summary page, where a denied file write would otherwise sit unread in
+    # the agent's reply above.
+    if [ -n "$waiting" ]; then
+      echo "::warning::knowledge-librarian: the agent wrote no .lokf/patch.yaml although work waited ($waiting). Its reply above says what stopped it; a denied file write means the agent's command lacks an allow rule for that file."
+    fi
   fi
 
   local stray

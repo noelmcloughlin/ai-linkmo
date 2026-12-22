@@ -1,6 +1,7 @@
 {{- /*
   The site's navigation, in parts: the guide, the schema when the repository
-  holds one of its own, and the knowledge bundle. With none of its own, the
+  holds one of its own, and the knowledge bundle. The exhibit, where the
+  repository holds one, has a line of its own below the guide. With none of its own, the
   schema the bundle is written in is one line of the bundle's part. A part is
   a heading that opens and closes, and so is each group inside it. Each part
   names itself in `data-part`, which gives the bundle its own colour. A page that retells another has no
@@ -11,7 +12,8 @@
   open. Called cached by the key, so the links are built once per group, not
   per page; site.js marks the current page's link.
   A part's heading says under its name what the part holds, and the
-  stylesheet shows those words while the part is closed. The guide lists the
+  stylesheet shows those words while the part is closed. The exhibit belongs to
+  no part, so on its page every part is closed. The guide lists the
   quick start under Home, where quick-start.html finds one, drawn with the
   emphasis the bundle's graph has, then the specification's page when the
   repository has a root SPEC.md. The data, when the site serves it, the
@@ -44,6 +46,9 @@
   </details>
   {{- end }}
 </details>
+{{- with site.GetPage "/exhibit" }}
+<a class="section--link section--exhibit" href="{{ .RelPermalink }}">{{ partial "icon.html" "exhibit" }}{{ .LinkTitle }}</a>
+{{- end }}
 {{- $core := resources.Get "gendoc/core.txt" -}}
 {{- with and (not $core) (site.GetPage "/schema") }}
 <details class="section" data-part="schema" name="part"{{ if eq $part "schema" }} open{{ end }}>

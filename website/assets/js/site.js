@@ -64,6 +64,42 @@ addEventListener("DOMContentLoaded", () => {
     });
   }
 
+  // The exhibit's page keeps the place of its frame in its own address, after the #, so a reload or a shared link opens it again.
+  // Only a page of the exhibit's own folder is opened: any other address after the #, a script's among them, is left alone.
+  const [frame] = document.querySelectorAll(".exhibit__frame");
+  if (frame) {
+    const first = new URL(frame.getAttribute("src"), location);
+    const inside = (place) => {
+      const url = URL.canParse(place, first) ? new URL(place, first) : null;
+      return url?.origin === first.origin && url.pathname.startsWith(first.pathname) ? url.href : null;
+    };
+    const open = () => {
+      const page = inside(location.hash.slice(1));
+      if (page && page !== frame.contentWindow.location.href) frame.contentWindow.location.replace(page);
+    };
+    const keep = () => {
+      const page = inside(frame.contentWindow.location.href);
+      if (!page) return;
+      const place = page.slice(first.href.length);
+      if (place !== location.hash.slice(1)) history.replaceState(null, "", place ? `#${place}` : location.pathname + location.search);
+      document.querySelector(".exhibit__bar a").href = page;
+    };
+    // Each page the frame loads is a new window to listen to. An app moves with no load, and a link that leaves the exhibit takes the whole window.
+    const follow = () => {
+      const view = frame.contentWindow;
+      keep();
+      (view.navigation ?? view).addEventListener(view.navigation ? "currententrychange" : "hashchange", keep);
+      view.document.addEventListener("click", (event) => {
+        const link = event.target.closest?.("a[href]");
+        if (link && !link.target && /^https?:$/.test(link.protocol) && !inside(link.href)) link.target = "_top";
+      }, true);
+    };
+    if (location.hash) open();
+    else if (frame.contentDocument?.readyState === "complete") follow();
+    frame.addEventListener("load", follow);
+    addEventListener("hashchange", open);
+  }
+
   // The navigation is built once per group, so the current page's link is marked here.
   // A page with no link of its own, such as a retelling, marks the link its main names in data-retells,
   // as the current item and not the current page.

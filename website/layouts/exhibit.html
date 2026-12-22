@@ -1,0 +1,10 @@
+{{ define "main" }}
+{{- /* One line names the exhibit, and the frame takes the rest of the window. With no script it opens the exhibit's first page. site.js opens the page the address names, and keeps the address and the link at the page the frame shows. */ -}}
+{{- $pages := "exhibit/pages/" | relURL -}}
+<div class="exhibit__bar">
+  <h1>{{ .LinkTitle }}</h1>
+  <p>{{ .Params.description }}</p>
+  <a href="{{ $pages }}" data-pagefind-ignore>Open on its own</a>
+</div>
+<iframe class="exhibit__frame" src="{{ $pages }}" title="{{ .Title }}"></iframe>
+{{ end }}

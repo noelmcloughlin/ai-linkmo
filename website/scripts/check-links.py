@@ -8,8 +8,9 @@ find that id on the page. A link that starts with / and falls outside the
 site's path is broken too, since it leaves the site by mistake. llms.txt,
 llms-full.txt and the Markdown files beside the pages are read for their
 full addresses. Links that leave the site are not checked, and nor is the
-workspace a domain host's federation workflow adds after the build. Exits 1
-and names each broken link.
+workspace a domain host's federation workflow adds after the build. The
+exhibit's own pages, which scripts may write, are not read, and a link to
+exhibit/#<page> must name one of them. Exits 1 and names each broken link.
 """
 
 from __future__ import annotations
@@ -49,10 +50,13 @@ def main(site: Path, address: str) -> int:
     base = urlsplit(address)
     root = base.path if base.path.endswith("/") else base.path + "/"
     skip = ("pagefind", "workspace")
+
+    def ours(path: Path) -> bool:
+        parts = path.relative_to(site).parts
+        return parts[0] not in skip and parts[:2] != ("exhibit", "pages")
+
     pages = {}
-    for path in site.rglob("*.html"):
-        if path.relative_to(site).parts[0] in skip:
-            continue
+    for path in filter(ours, site.rglob("*.html")):
         page = Page()
         page.feed(path.read_text(encoding="utf-8"))
         pages[path] = page
@@ -68,6 +72,8 @@ def main(site: Path, address: str) -> int:
         rel = unquote(parts.path[len(root):])
         if rel.startswith(tuple(f"{part}/" for part in skip)):
             return None
+        if rel == "exhibit/" and parts.fragment:
+            return target(f"pages/{parts.fragment}", site / "exhibit" / "index.html")
         file = site / rel
         if file.is_dir() or rel == "" or rel.endswith("/"):
             file = file / "index.html"
@@ -88,7 +94,7 @@ def main(site: Path, address: str) -> int:
             elif fragment and file in pages and fragment not in pages[file].ids:
                 broken.append(f"{source.relative_to(site)}: {url} names no heading of that page")
     texts = [site / "llms.txt", site / "llms-full.txt"]
-    texts += sorted(p for p in site.rglob("*.md") if p.relative_to(site).parts[0] not in skip)
+    texts += sorted(filter(ours, site.rglob("*.md")))
     for text in texts:
         if not text.is_file():
             continue
