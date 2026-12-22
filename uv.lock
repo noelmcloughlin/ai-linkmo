@@ -2555,7 +2555,7 @@ wheels = [
 
 [[package]]
 name = "linkml-runtime"
-version = "1.12.1"
+version = "1.12.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "click" },
@@ -2574,9 +2574,9 @@ dependencies = [
     { name = "rdflib" },
     { name = "requests" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/66/0a/e24f036d3b896bcc76d6d219da4c61b01575707536cb53c7fc4b953e894d/linkml_runtime-1.12.1.tar.gz", hash = "sha256:6e46e94712ac6ab97baab9a0a1689c72e0035d8e3546c57abbf809760226ff9b", size = 607301, upload-time = "2026-10-13T14:02:47.782Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/b0/e2/aa7a0b3b53f47e74a638a6eb2b8db58ae24aa3f8a6f6b85c58843c1b0d4a/linkml_runtime-1.12.2.tar.gz", hash = "sha256:40f01406e838a4772e84e0efd4b9ae60f2e6a414703bde1d5a0b3fa7c4a9d67a", size = 607368, upload-time = "2026-12-18T20:28:18.512Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/d1/f8/9436cf65da07cef4d24580d70d2a15f6dd35061eec373bb18bbdbd70f0be/linkml_runtime-1.12.1-py3-none-any.whl", hash = "sha256:6d3af40d94a795cc1026d7710880a3bac09b108e8f04da2b31c949b40f472e37", size = 707466, upload-time = "2026-10-13T14:02:44.603Z" },
+    { url = "https://files.pythonhosted.org/packages/59/0e/00a388f299d43eaffa382aef7fb80d5a20ff98f485968fe385017de2d667/linkml_runtime-1.12.2-py3-none-any.whl", hash = "sha256:2f9ed1a43d88f3fbfd234c145c8f8d665354cbf766c532afa3e0ff037208093a", size = 707531, upload-time = "2026-12-18T20:28:15.202Z" },
 ]
 
 [[package]]
