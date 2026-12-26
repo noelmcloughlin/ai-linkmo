@@ -12,6 +12,10 @@
   folder is a concept like any other. A folder's log.md and the root's
   diataxis.md get no page. Each is still served as Markdown, and a link to
   one goes to GitHub.
+
+  A file with no frontmatter, or with no `type` in it, is no concept
+  either (OKF 0.3, section 3.2), a README.md for one. The script prints no
+  label for it, and it gets no page, as a folder's log.md gets none.
 */ -}}
 {{- $files := resources.Match "bundle/**.md" -}}
 {{- $ids := slice -}}
@@ -26,6 +30,8 @@
     {{- $body = index . 0 2 -}}
   {{- end -}}
   {{- $id := strings.TrimSuffix ".md" $rel -}}
+  {{- $type := index $fm "type" -}}
+  {{- if not (or (eq (path.Base $id) "index") (eq $id "log") (and (eq (printf "%T" $type) "string") (strings.TrimSpace $type))) }}{{ continue }}{{ end -}}
   {{- $page := dict "kind" "page" "path" $id -}}
   {{- /* Hugo writes a path in lower case. An id with a capital states its address, since the bundle's IRIs resolve to it as written. */ -}}
   {{- if ne $id (lower $id) }}{{ $page = merge $page (dict "url" (printf "/knowledge/%s/" $id)) }}{{ end -}}

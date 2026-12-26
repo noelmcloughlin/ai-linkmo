@@ -24,27 +24,42 @@
 # nearest ancestor of the current directory holding .lokf/. A <path> is a
 # concept's path inside the bundle, such as playbooks/release.md.
 #
-# The labels, in the words ktl-curator and ktl-docent use:
-#   confirmed by a person        a `verified` event whose actor starts human:
-#   edited since a person last   `generated.at`, or a later `revised.at`, is
-#     confirmed it               later than the latest such event, the two
-#                                times compared whole; such a
-#                                concept is counted here and not as confirmed,
-#                                since the person confirmed an earlier text
-#   checked by automation only   `verified` holds events, none a person's
-#   nobody has checked this yet  no `verified` event
+# The labels, in the words ktl-curator and ktl-docent use. An event counts
+# when its `by` reads as an actor and its `at` as a time. It is current
+# when that time is not earlier than the last change, which is
+# `generated.at` or a later `revised.at`, the two times compared whole.
+# With no change recorded, every event is current, and a change whose time
+# does not read leaves none current. Only a current event sets the rung, as
+# OKF 0.3 section 5.3 sets the trust tier.
+#   confirmed by a person        a current `verified` event whose actor is
+#                                human: and an id
+#   edited since a person last   a person's event, none of them current;
+#     confirmed it               such a concept is counted here and not as
+#                                confirmed, since the person confirmed an
+#                                earlier text
+#   checked by automation only   a current `verified` event, and no person's
+#   edited since automation      no current event, and an earlier one by
+#     last checked it            automation; counted as nobody has checked
+#   nobody has checked this yet  no current `verified` event
 #   still a draft                `status: draft`, and no person has confirmed it
 #   reopened                     `status: draft` on a concept a person has
 #                                confirmed: a question asked since waits, and
 #                                the label says when and by whom. The rung
 #                                stays, since the confirmation stands as of
 #                                its date
-#   past its review date         `stale_after` is today or earlier
+#   status <value>               a `status` that is none of draft, stable and
+#                                deprecated: OKF 0.3 (5.4) reads such a concept
+#                                as not stable. A value of one word is shown,
+#                                and another reads `status that does not read`
+#   past its review date         `stale_after` is today or earlier, or does
+#                                not read as a date, which is then shown as
+#                                written
 #   a reader disputed this       a reader's Disagreement that names the
 #                                concept waits in .lokf/feedback.md
 #   retired                      `status: deprecated`; no other label applies,
 #                                and it names the concept that replaced it
-#                                when its isReplacedBy names one
+#                                when its superseded_by, or else its
+#                                isReplacedBy, names one
 #
 # The whole report also prints the queue of ktl-curator, Worth ten minutes
 # today, and what ranks it: review dates due within 30 days, confirmed
@@ -160,6 +175,10 @@ set -u
 # sprintf("%c", 239) as a two-byte character and leaves the BOM in place. A
 # title is printed whole, never measured by character.
 export LC_ALL=C
+# This script only reads a repository. `git status` otherwise takes the index
+# lock to save the file times it refreshed, and a git command a person runs
+# beside the report could then fail on that lock.
+export GIT_OPTIONAL_LOCKS=0
 
 usage() {
   echo "usage: ${0##*/} [--root <dir>] [health | labels [<path>...] | questions | worklist | quiet | changes | retrieval --prompt | retrieval <reply-file> | isolated | coverage [--strict] [<dir>...] | coverage --why <path>... | sample [--seed <text>] [--independent <n>] [--automation <n>] | evidence]" >&2
@@ -205,7 +224,7 @@ trap 'rm -rf "$tmp"' EXIT
 # A line reader, like the provenance gates: conventions rule 10 keeps the
 # fields read here to spellings a line reader and a parser agree on. Out come
 #   C  path  title  status  stale_after  generated.by  generated.at
-#      latest human verified.at  human events  verified events  latest verified.at  open questions
+#      latest human verified.at  human events  current events  latest verified.at  open questions
 #      that human time as written  the later of generated.at and verified.at as written
 #      the revision that human event carries, a commit hash cut to seven characters and a digest to seven after `sha256:`
 #      the revision of the event the work list compares with, and that of the human event, whole
@@ -245,12 +264,17 @@ function unq(s,  a, z, k) {
   return s
 }
 function val(l) { sub(/^[^:]*:/, "", l); return unq(l) }
-function ev(l) { sub(/^[^:]*:[ \t]*/, "", l); gsub("[\"" SQ "]", "", l); sub(/[ \t]+$/, "", l); return l }
+function ev(l) { sub(/^[^:]*:/, "", l); return unq(l) }
 function dim(y, m) {   # days in month m (1-12) of year y
   if (m == 2) return (y % 4 == 0 && (y % 100 != 0 || y % 400 == 0)) ? 29 : 28
   if (m == 4 || m == 6 || m == 9 || m == 11) return 30
   return 31
 }
+# Whether a normalised time names a day the calendar holds.
+function real(t,  y, m, d) { y = substr(t, 1, 4) + 0; m = substr(t, 6, 2) + 0; d = substr(t, 9, 2) + 0; return m >= 1 && m <= 12 && d >= 1 && d <= dim(y, m) }
+# A value YAML reads as null, an empty string or an empty list, which OKF 0.3
+# reads as absent.
+function blank(v) { v = trim(v); sub(/[ \t]+#.*$/, "", v); return v ~ /^(null|Null|NULL|~|\[[ \t]*\]|"")?$/ || v == SQ SQ || v ~ /^#/ }
 function toutc(y, mo, d, h, mi, s, sign, oh, om,   tot) {
   # Subtract the offset to reach UTC, then carry across day, month and year.
   tot = h * 60 + mi - sign * (oh * 60 + om)
@@ -260,52 +284,103 @@ function toutc(y, mo, d, h, mi, s, sign, oh, om,   tot) {
   while (d > dim(y, mo))   { d -= dim(y, mo); mo += 1; if (mo > 12) { mo = 1; y += 1 } }
   return sprintf("%04d-%02d-%02dT%02d:%02d:%02dZ", y, mo, d, int(tot / 60), tot % 60, s)
 }
-function norm(v,   off, sign, oh, om, s) {
+# A time in the one UTC shape, or nothing, as OKF 0.3 section 5 writes one and
+# lokf reads it: a date, or a date and a time to the second, with Z or with
+# an offset of hours and minutes parted by a colon. RFC 3339 lets T and Z be
+# lower case. No other form reads: a day the calendar lacks, an hour past 23,
+# a minute or a second past 59, a time with no seconds, an offset with no
+# colon, a year before 1 or past 9999, in UTC too. The digits of a fraction
+# of a second, the first six, which are all lokf keeps, follow the Z, with
+# no zero at their end, so two times still compare as strings: 10:00:00Z
+# sorts before 10:00:00Z5, half a second later.
+# rfc3339() writes such a time back as RFC 3339 does.
+function norm(v,   off, f) {
+  v = toupper(v); if (!real(v) || v ~ /^0000/) return ""
   if (v ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/) return v "T00:00:00Z"
-  if (v ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]Z$/) return substr(v, 1, 16) ":00Z"
-  if (v ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9](\.[0-9]+)?Z$/) return substr(v, 1, 19) "Z"
-  # An explicit UTC offset (+00:00, -05:30, or the compact +0000), as
-  # date -u -Iseconds and Python isoformat write: convert it to Z, so that
-  # such a time is not dropped and read as no stamp. Seconds default to 00
-  # when the time omits them, as trust-fields.md says.
-  if (v ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9](:[0-9][0-9])?(\.[0-9]+)?[+-][0-9][0-9]:?[0-9][0-9]$/) {
-    # The last six characters are a colon offset whole. A compact one is
-    # five, so the six begin with a digit of the time.
-    off = substr(v, length(v) - 5)
-    if (off !~ /^[+-]/) off = substr(v, length(v) - 4)
-    sign = (substr(off, 1, 1) == "-") ? -1 : 1
-    oh = substr(off, 2, 2) + 0
-    om = substr(off, length(off) - 1, 2) + 0
-    s = (substr(v, 17, 1) == ":") ? substr(v, 18, 2) + 0 : 0
-    return toutc(substr(v, 1, 4) + 0, substr(v, 6, 2) + 0, substr(v, 9, 2) + 0, \
-                 substr(v, 12, 2) + 0, substr(v, 15, 2) + 0, s, sign, oh, om)
-  }
-  return ""
+  if (v !~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\.[0-9]+)?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$/) return ""
+  f = ""; if (substr(v, 20, 1) == ".") { f = substr(v, 21); sub(/[^0-9].*$/, "", f); f = substr(f, 1, 6); sub(/0+$/, "", f) }
+  if (v ~ /Z$/) return substr(v, 1, 19) "Z" f
+  # An offset, as date -u -Iseconds and Python isoformat write one: +00:00.
+  off = substr(v, length(v) - 5)
+  v = toutc(substr(v, 1, 4) + 0, substr(v, 6, 2) + 0, substr(v, 9, 2) + 0, substr(v, 12, 2) + 0, substr(v, 15, 2) + 0, substr(v, 18, 2) + 0, \
+            (substr(off, 1, 1) == "-") ? -1 : 1, substr(off, 2, 2) + 0, substr(off, 5, 2) + 0)
+  return (v ~ /^[0-9][0-9][0-9][0-9]-/ && v !~ /^0000/) ? v f : ""
 }
-function kv(l,  k) { k = l; sub(/:.*/, "", k); sub(/^[ \t]+/, "", k)
+# A time as norm() writes it, back in the shape RFC 3339 gives it.
+function rfc3339(t,  f) { if (t !~ /Z[0-9]+$/) return t; f = t; sub(/^[^Z]*Z/, "", f); return substr(t, 1, 19) "." f "Z" }
+# Whether a plain value is one that YAML 1.2 reads as a number or a boolean.
+function notext(v) { return v ~ /^([-+]?(\.[0-9]+|[0-9]+(\.[0-9]*)?)([eE][-+]?[0-9]+)?|0o[0-7]+|0x[0-9a-fA-F]+|[-+]?\.(inf|Inf|INF)|\.(nan|NaN|NAN)|true|True|TRUE|false|False|FALSE)$/ }
+# An actor as OKF 0.3 section 7 writes one and lokf reads it: <scheme>:<id>,
+# or <producer>/<version> for a tool, with no space in either. An event whose
+# `by` is neither names nobody, so it is no event, and `human:` with no id
+# after it names no person.
+function isactor(a) { return a ~ /^[^ \t:\/]+:[^ \t]+$/ || a ~ /^[^ \t\/]+\/[^ \t\/]+$/ }
+function isperson(a) { return a ~ /^human:[^ \t]+$/ }
+# One key of an event. YAML takes `by:human:ada`, with no space after the
+# colon, for one plain word and no key, so it is none here.
+function kv(l,  k) { if (l !~ /^[ \t]*[^ \t:]+:([ \t]|$)/) return
+  k = l; sub(/:.*/, "", k); sub(/^[ \t]+/, "", k)
   if (k == "by") by = ev(l); else if (k == "at") at = ev(l); else if (k == "revision") rev = ev(l) }
 function emit(  n) {
   if (inev) {
     n = norm(at)
-    if (kind == "generated") { gen_by = by; gen_at = n; gen_raw = at; gen_rev = rev; hasgen = 1 }
-    else if (kind == "revised") { if (n > rvd_at) { rvd_at = n; rvd_raw = at; rvd_rev = rev } }
+    if (kind == "generated") { gen_by = by; gen_at = n; gen_raw = at; gen_rev = rev; hasgen = 1; if (n == "") nochange = 1 }
+    else if (kind == "revised") { if (n == "") nochange = 1; else if (n > rvd_at) { rvd_at = n; rvd_raw = at; rvd_rev = rev } }
     else { vn++; eby[vn] = by; eat[vn] = n; eraw[vn] = at; erev[vn] = rev
-           if (n > check_at) { check_at = n; check_raw = at; check_rev = rev }
-           if (by ~ /^human:/) { hn++; if (n > human_at) { human_at = n; human_raw = at; human_rev = rev } } }
+           if (isactor(by) && n > check_at) { check_at = n; check_raw = at; check_rev = rev }
+           if (isperson(by) && n > human_at) { human_at = n; human_raw = at; human_rev = rev } }
   }
   inev = 0; by = ""; at = ""; rev = ""
 }
 # One value of an evidence row: a tab or a line break inside it is one space.
 function cell(s) { gsub(/[\t\r\n]/, " ", s); return s }
-function flow(s,  n, parts, i) { emit(); inev = 1; gsub(/[{}]/, "", s); n = split(s, parts, ","); for (i = 1; i <= n; i++) kv(parts[i]); emit() }
-# A flow verified/generated may span lines, and an empty one (verified: [ ])
-# names no event. Accumulate from the opener to its closing bracket, then
-# parse: a sequence into its events, a mapping as one, nothing when empty.
-function flushflow(  b, n, items, i) { b = flowbuf
-  if (flowseq) { sub(/^\[/, "", b); sub(/\].*/, "", b) } else { sub(/^\{/, "", b); sub(/\}.*/, "", b) }
-  sub(/^[ \t]+/, "", b); sub(/[ \t]+$/, "", b)
-  if (b != "") { if (flowseq) { n = split(b, items, /\}[ \t]*,/); for (i = 1; i <= n; i++) flow(items[i]) } else flow(b) }
-  inflow = 0; flowbuf = "" }
+# A flow form read with its brackets counted and its quotes skipped. A
+# mapping is one event, and each mapping at the first level of a list is one;
+# an empty list (verified: [ ]) names none. The keys of an event are those at
+# its first level: OKF 0.3 (4.1) lets a value hold any key, so a mapping or a
+# list nested in one keeps its `by` and `at` to itself. A quote opens a
+# quoted value only where a value may start, which is after a bracket, a
+# comma, a colon and a space, or the colon of a quoted key, so the quote in a
+# plain value opens none. Two single quotes inside a single-quoted value are
+# one quote of its text. The lines of a form that runs on are joined by line
+# ends, so a `#` after a space is a comment to the end of its line, and a
+# bracket in one opens nothing. With `dry` set nothing is read, and the
+# answer is whether every bracket has closed.
+function flowscan(b, seq, dry,  n, i, ch, q, depth, own, part, tok, was, shut, after) {
+  own = seq ? 2 : 1; depth = 0; q = ""; part = ""; n = length(b); tok = 1; ch = ""; shut = 0
+  for (i = 1; i <= n; i++) {
+    was = ch; ch = substr(b, i, 1); if (ch == "\n") ch = " "
+    if (q != "") {
+      if (q == "\"" && ch == "\\") { if (depth == own) part = part ch substr(b, i + 1, 1); i++; continue }
+      if (depth == own) part = part ch
+      if (ch == q) { if (q == SQ && substr(b, i + 1, 1) == SQ) { if (depth == own) part = part ch; i++ } else { q = ""; shut = 1 } }
+      continue
+    }
+    after = shut; shut = 0
+    if (ch == "#" && (i == 1 || was == " " || was == "\t")) { i = index(substr(b, i), "\n") ? i + index(substr(b, i), "\n") - 2 : n; ch = " "; continue }
+    if (ch == ":" && after) { tok = 1; if (depth == own) part = part ch; continue }
+    if (ch == " " || ch == "\t") { if (was == ":") tok = 1; if (depth == own) part = part ch; continue }
+    if ((ch == "\"" || ch == SQ) && tok) { q = ch; tok = 0; if (depth == own) part = part ch; continue }
+    if (ch == "{" || ch == "[") { tok = 1; depth++; if (depth == own && ch == "{" && !dry) { emit(); inev = 1; part = "" }; continue }
+    if (ch == "}" || ch == "]") {
+      tok = 0
+      if (depth == own && ch == "}" && !dry) { if (part !~ /^[ \t]*$/) kv(part); part = ""; emit() }
+      if (--depth <= 0) return 1
+      continue
+    }
+    if (ch == ",") { tok = 1; if (depth == own) { if (!dry && part !~ /^[ \t]*$/) kv(part); part = "" }; continue }
+    tok = 0
+    if (depth == own) part = part ch
+  }
+  if (!dry && inev) { if (part !~ /^[ \t]*$/) kv(part); emit() }
+  return 0
+}
+# A flow verified/generated may span lines. Accumulate from the opener to
+# the bracket that closes it, then read it. When the block ends before that
+# bracket, this reader could not follow the file, and no event is current.
+function flushflow() { flowscan(flowbuf, flowseq, 0); inflow = 0; flowbuf = "" }
+# The column that the first character of a line that is no blank stands in.
+function indent(l) { sub(/[^ \t].*$/, "", l); return length(l) }
 function link(f, v,  q, j) { v = trim(v); q = substr(v, 1, 1)
   if ((q == "\"" || q == SQ) && (j = index(substr(v, 2), q)) > 0) v = substr(v, 2, j - 1); else v = unq(v)
   sub(/^\.\//, "", v); if (v != "") print "L\t" path "\t" f "\t" v }
@@ -342,21 +417,23 @@ function mention(f, l,  n, items, i, w) { sub(/^[ \t]*(-[ \t]+)*/, "", l)
   for (i = 1; i <= n; i++) { w = unq(items[i]); if (w ~ /^[A-Za-z][A-Za-z0-9+.-]*:[^ \t]+$/) link(f, w) } }
 # Every value one concept leaves behind, cleared before the next file.
 function reset() {
-  title = ""; status = ""; stale = ""; tstamp = ""; cid = ""; ctype = ""; topres = ""; firstres = ""
+  title = ""; status = ""; stale = ""; staleraw = ""; tstamp = ""; cid = ""; ctype = ""; typeraw = ""; topres = ""; firstres = ""
   fm = 0; body = 0; started = 0; skip = 0; top = ""; inv = 0; inev = 0; kind = ""; by = ""; at = ""; rev = ""
-  gen_by = ""; gen_at = ""; gen_raw = ""; gen_rev = ""; hasgen = 0; vn = 0; hn = 0; hm = 0; rvd_at = ""; rvd_raw = ""; rvd_rev = ""
+  gen_by = ""; gen_at = ""; gen_raw = ""; gen_rev = ""; hasgen = 0; vn = 0; hn = 0; cn = 0; hm = 0; nochange = 0; rvd_at = ""; rvd_raw = ""; rvd_rev = ""
   check_at = ""; check_raw = ""; check_rev = ""; human_at = ""; human_raw = ""; human_rev = ""; human_full = ""
   inflow = 0; flowbuf = ""; flowseq = 0; sidx = -1; kcol = 0; sres = ""; shas = 0; sid = 0; skey = 0
   rel = ""; rp = ""; rt = ""; inrels = 0; fence = 0; inq = 0; qn = 0
   split("", eby); split("", eat); split("", eraw); split("", erev); split("", ord); split("", shown); split("", hum); split("", chk)
 }
-BEGIN { split("isPartOf hasPart references dependsOn derivedFrom about sameAs relatedTo definedBy source measures memberOf holder isReplacedBy", relnames, " "); split("id type title description resource sources exclusions distribution endpoint documentation license author publisher generated verified status base_iri context stale_after timestamp genre definition version", notlink, " "); for (j in notlink) NOTLINK[notlink[j]] = 1; for (j in relnames) RELF[relnames[j]] = 1; BOM = sprintf("%c%c%c", 239, 187, 191)
+BEGIN { split("isPartOf hasPart references dependsOn derivedFrom about sameAs relatedTo definedBy source measures memberOf holder isReplacedBy superseded_by", relnames, " "); split("id type title description resource sources exclusions distribution endpoint documentation license author publisher generated verified status base_iri context stale_after timestamp genre definition version", notlink, " "); for (j in notlink) NOTLINK[notlink[j]] = 1; for (j in relnames) RELF[relnames[j]] = 1; BOM = sprintf("%c%c%c", 239, 187, 191)
   # Many files at once: the list KR_LIST names, one path to a line, each
   # read in turn, with its path in the bundle taken from its name. A file
   # that cannot be opened, such as a link that points nowhere, is left out,
-  # since awk would stop at it.
+  # since awk would stop at it. So is a name that holds a tab, which would
+  # move the cells of its rows, and a line that is no path of the bundle,
+  # which a line break in a name leaves behind.
   if (ENVIRON["KR_LIST"] != "") { many = 1; prefix = ENVIRON["KR_BUNDLE"] "/"
-    while ((getline l < ENVIRON["KR_LIST"]) > 0) { if ((getline x < l) >= 0) ARGV[ARGC++] = l; close(l) }
+    while ((getline l < ENVIRON["KR_LIST"]) > 0) { if (substr(l, 1, length(prefix)) == prefix && !index(l, "\t") && (getline x < l) >= 0) ARGV[ARGC++] = l; close(l) }
     close(ENVIRON["KR_LIST"]) }
 }
 FNR == 1 {
@@ -364,20 +441,24 @@ FNR == 1 {
   reset()
   if (many) { path = FILENAME; if (substr(path, 1, length(prefix)) == prefix) path = substr(path, length(prefix) + 1); sub(/^\//, "", path) }
 }
-{ sub(/\r$/, "") }
+# A tab parts the cells of every row this program prints, so a tab inside a
+# value, a quoted title for one, would move the cells after it, and a concept
+# nobody has checked could read as confirmed. Each tab in a line is one space
+# before anything reads it, as YAML reads a tab between two tokens.
+{ sub(/\r$/, ""); gsub(/[\t\r]/, " ") }
 FNR == 1 { if (substr($0, 1, 3) == BOM) $0 = substr($0, 4); if ($0 == "---") { fm = 1; started = 1; next } else { skip = 1; next } }
 skip { next }
-fm && $0 == "---" { if (inflow) flushflow(); emit(); relend(); if (top == "sources") sflush(); inv = 0; fm = 0; body = 1; next }
+fm && $0 == "---" { if (inflow) { flushflow(); nochange = 1 } emit(); relend(); if (top == "sources") sflush(); inv = 0; fm = 0; body = 1; next }
 fm {
-  if (inflow) { flowbuf = flowbuf " " $0; if (index($0, flowseq ? "]" : "}")) flushflow(); next }
+  if (inflow) { flowbuf = flowbuf "\n" $0; if (flowscan(flowbuf, flowseq, 1)) flushflow(); next }
   if ($0 ~ /^[A-Za-z_][A-Za-z0-9_-]*:/) { if (top == "sources") sflush(); top = $0; sub(/:.*/, "", top); if (top == "sources") { sidx = -1; kcol = 0 } }
   else if (top == "sources") { skey = 0; sline($0) }
   if ($0 ~ /^title:/) title = val($0)
-  else if ($0 ~ /^status:/) status = val($0)
-  else if ($0 ~ /^stale_after:/) stale = val($0)
+  else if ($0 ~ /^status:/) status = blank(substr($0, 8)) ? "" : val($0)
+  else if ($0 ~ /^stale_after:/) { stale = val($0); staleraw = $0; sub(/^stale_after:/, "", staleraw) }
   else if ($0 ~ /^timestamp:/) tstamp = val($0)
   else if ($0 ~ /^id:/) cid = val($0)
-  else if ($0 ~ /^type:/) ctype = val($0)
+  else if ($0 ~ /^type:/) { ctype = val($0); typeraw = $0; sub(/^type:/, "", typeraw) }
   # A resource under `exclusions` is a material left out on purpose, never a
   # source, so it comes out as an X line and never stands for the concept.
   # Under `sources` a line counts only where sline read it as an entry key,
@@ -388,23 +469,26 @@ fm {
     else if (r != "") { print "R\t" path "\t" r; if ($0 ~ /^resource:/) topres = r; else if (firstres == "") firstres = r }
   }
   if ($0 ~ /^(verified|generated|revised):/) {
-    relend(); emit(); inv = 1; kind = $0; sub(/:.*/, "", kind); rest = $0; sub(/^(verified|generated|revised):[ \t]*/, "", rest)
-    if (rest ~ /^\{/) { flowseq = 0; flowbuf = rest; inv = 0; if (index(rest, "}")) flushflow(); else inflow = 1 }
-    else if (rest ~ /^\[/) { flowseq = 1; flowbuf = rest; inv = 0; if (index(rest, "]")) flushflow(); else inflow = 1 }
+    relend(); emit(); inv = 1; eform = ""; dcol = -1; ecol = -1; kind = $0; sub(/:.*/, "", kind); rest = $0; sub(/^(verified|generated|revised):[ \t]*/, "", rest)
+    # A `revised` that is a list, one plain value or a mapping with no time
+    # of its own records a change whose time is not known, as lokf reads it,
+    # so no event is current. lokf drops such a `generated` and reads on.
+    if (kind == "revised" && !blank(rest) && rest !~ /^\{/) nochange = 1
+    if (rest ~ /^[{[]/) { flowseq = (rest ~ /^\[/); flowbuf = rest; inv = 0; if (flowscan(rest, flowseq, 1)) flushflow(); else inflow = 1 }
     next
   }
   # A comment line inside an event block is no part of it and does not end
   # it, as the provenance gate reads one.
   if (inv && $0 ~ /^[ \t]*#/) next
   if (inv && $0 ~ /^[^ \t-]/) { emit(); inv = 0 }
-  # The typed relations: the fourteen fields the schema ranges over Concept,
+  # The typed relations: the fifteen fields the schema ranges over Concept,
   # each a block list, a one-line flow list or a bare value, and `relations`,
   # a list of { predicate, target } mappings, block or one-line flow. A check
   # in the skills repository keeps the list of fields matching the schema.
   # Out comes one L line per target, naming the field and the value as written.
   if (!inv) {
     if ($0 ~ /^[^ \t-]/) relend()
-    if ($0 ~ /^[A-Za-z]+:/) {
+    if ($0 ~ /^[A-Za-z_]+:/) {
       k = $0; sub(/:.*/, "", k); rest = $0; sub(/^[^:]*:[ \t]*/, "", rest)
       if (k in RELF) {
         if (rest ~ /^\[/) { sub(/^\[/, "", rest); sub(/\][^]]*$/, "", rest); n = split(rest, items, ","); for (i = 1; i <= n; i++) link(k, items[i]) }
@@ -428,10 +512,33 @@ fm {
     # relative path in such a slot stays unread.
     if (top != "" && rel == "" && !inrels && !(top in NOTLINK) && !(top in RELF) && top != "relations") mention(top, $0)
   }
-  if (inv && $0 ~ /^[ \t]*-[ \t]*(#.*)?$/) { emit(); inev = 1; next }
-  if (inv && $0 ~ /^[ \t]*-[ \t]*\{/) { rest = $0; sub(/^[ \t]*-[ \t]*/, "", rest); flow(rest); next }
-  if (inv && $0 ~ /^[ \t]*-[ \t]+/) { emit(); inev = 1; rest = $0; sub(/^[ \t]*-[ \t]+/, "", rest); kv(rest); next }
-  if (inv && $0 ~ /^[ \t]+[a-z_]+:/) { inev = 1; kv($0); next }
+  # The keys of an event stand in one column: that of the first line after
+  # the dash of a list item, or of the first line under a mapping such as
+  # `generated`. A deeper line is part of a value, which may hold any key
+  # (OKF 0.3, 4.1), so a `by` or an `at` there does not belong to the event,
+  # and a dash there starts no event. The lines after a flow item that does
+  # not close on its line are part of that item, so no key is read from them.
+  # A flow form on the first line below its key is read as one on the key line.
+  if (inv && $0 ~ /[^ \t]/) {
+    c = indent($0)
+    if (eform == "" && $0 ~ /^[ \t]+[{[]/) {
+      rest = $0; sub(/^[ \t]+/, "", rest); if (kind == "revised" && rest ~ /^\[/) nochange = 1
+      flowseq = (rest ~ /^\[/); flowbuf = rest; inv = 0; if (flowscan(rest, flowseq, 1)) flushflow(); else inflow = 1
+      next
+    }
+    if ($0 ~ /^[ \t]*-/) {
+      if (eform == "") { eform = "L"; dcol = c; if (kind == "revised") nochange = 1 }
+      if (eform != "L" || c != dcol) next
+      rest = $0; sub(/^[ \t]*-[ \t]*/, "", rest); ecol = -1
+      if (rest ~ /^(#.*)?$/) { emit(); inev = 1 }
+      else if (rest ~ /^\{/) { flowscan(rest, 0, 0); ecol = -2 }
+      else if ($0 ~ /^[ \t]*-[ \t]/) { emit(); inev = 1; ecol = length($0) - length(rest); kv(rest) }
+      next
+    }
+    if (eform == "") { eform = "M"; if (kind == "revised") inev = 1 }
+    if (ecol == -1) ecol = c
+    if (c == ecol && $0 ~ /^[ \t]+[a-z_]+:/) { inev = 1; kv($0) }
+  }
   next
 }
 body {
@@ -445,8 +552,12 @@ body {
 }
 END { if (NR > 0) finish() }
 # One concept ends: its C, I and H lines, and its V lines when `rows` is set.
+# A file with no frontmatter, or whose `type` is absent, empty, null or no
+# text, is no concept (OKF 0.3, 3.2), and lokf skips it the same way. A list,
+# a mapping, and a number or a boolean with no quotes are no text. Its path
+# goes to the file `notype` names, and no line comes out for it.
 function finish() {
-  if (!started) return
+  if (!started || ctype !~ /[^ \t]/ || blank(typeraw) || typeraw ~ /^[ \t]*[\[{]/ || (typeraw ~ /^[ \t]*[^ \t"\047]/ && notext(ctype))) { if (notype != "") print path > notype; return }
   relend()
   emit()
   if (gen_at == "" && tstamp != "") { gen_at = norm(tstamp); gen_raw = tstamp }
@@ -455,32 +566,65 @@ function finish() {
   # the evidence row keeps what `generated` itself says.
   made_at = gen_at; made_raw = gen_raw; made_rev = gen_rev
   if (rvd_at > gen_at) { gen_at = rvd_at; gen_raw = rvd_raw; gen_rev = rvd_rev }
-  # A review date is read by its day: in UTC where the value carries an
-  # offset, else as the day its first ten characters name, as the website
-  # reads it. The specification makes a concept stale from that instant on,
-  # and LOKF types stale_after as a datetime.
-  st = norm(stale); if (st != "") st = substr(st, 1, 10); else if (stale ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]/) st = substr(stale, 1, 10)
+  # The events that count, as the legend at the top says: hn of them are a
+  # person, and cn are current. When the time of a change does not read,
+  # an event is never current, and an event by a person does not count either.
+  for (i = 1; i <= vn; i++) if (isactor(eby[i]) && eat[i] != "") {
+    if (isperson(eby[i])) hn++
+    if (gen_at == "" || eat[i] >= gen_at) cn++
+  }
+  if (nochange) { hn = 0; cn = 0 }
+  # A review date is read by its day, in UTC where the value carries an
+  # offset. The specification makes a concept stale from that instant on,
+  # and LOKF types stale_after as a datetime. A value that does not read as
+  # a date, a day the calendar lacks included, stays as written, and the
+  # labels count it as past, since OKF 0.3 never reads it as fresh. Its round
+  # brackets become spaces, so that it cannot pass for the path of a concept
+  # in a label line, and the spaces at its ends go. What is left may read as
+  # a date where the value did not, so it is shown in quotes and stays
+  # unread. A null or empty value is not a review date.
+  st = norm(stale)
+  if (st != "" && real(st)) st = substr(st, 1, 10)
+  else if (blank(staleraw)) st = ""
+  else { st = stale; gsub(/[\t()]/, " ", st); gsub(/  +/, " ", st); if (st ~ /[^ ]/) { sub(/^ /, "", st); sub(/ $/, "", st) }; if (norm(st) != "") st = "\"" st "\"" }
   human_full = human_rev
   if (human_rev ~ /^[0-9a-f]+$/ && length(human_rev) > 7) human_rev = substr(human_rev, 1, 7)
   else if (human_rev ~ /^sha256:[0-9a-f]+$/ && length(human_rev) > 14) human_rev = substr(human_rev, 1, 14)
-  printf "C\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%d\t%d\t%s\t%d\t%s\t%s\t%s\t%s\t%s\n", path, (title == "" ? path : title), status, st, gen_by, gen_at, human_at, hn, vn, check_at, qn, human_raw, (gen_at > check_at ? gen_raw : check_raw), human_rev, (gen_at > check_at ? gen_rev : check_rev), human_full
+  printf "C\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%d\t%d\t%s\t%d\t%s\t%s\t%s\t%s\t%s\n", path, (title == "" ? path : title), status, st, gen_by, gen_at, human_at, hn, cn, check_at, qn, human_raw, (gen_at > check_at ? gen_raw : check_raw), human_rev, (gen_at > check_at ? gen_rev : check_rev), human_full
   printf "I\t%s\t%s\t%s\t%s\n", path, cid, ctype, (topres != "" ? topres : firstres)
-  for (i = 1; i <= vn; i++) if (eby[i] ~ /^human:/ && eraw[i] != "") print "H\t" path "\t" eraw[i]
+  for (i = 1; i <= vn; i++) if (isperson(eby[i]) && eraw[i] != "") print "H\t" path "\t" eraw[i]
   if (!rows) return
   # The evidence rows. The `verified` events by a human: actor whose time can
   # be read go in the order of that time, then of the file. The earliest is
   # `first`, and each later one is `same-person` when its id is that of the
   # first, else `second-person`. The `verified` rows come out in the order of
   # the time each one shows.
-  for (i = 1; i <= vn; i++) { ord[i] = i; shown[i] = (eat[i] != "" ? eat[i] : eraw[i]) ""; if (eby[i] ~ /^human:/ && eat[i] != "") hum[++hm] = i }
+  for (i = 1; i <= vn; i++) { ord[i] = i; shown[i] = (eat[i] != "" ? eat[i] : eraw[i]) ""; if (isperson(eby[i]) && eat[i] != "") hum[++hm] = i }
   for (i = 2; i <= hm; i++) { k = hum[i]; j = i - 1; while (j > 0 && eat[hum[j]] > eat[k]) { hum[j + 1] = hum[j]; j-- } hum[j + 1] = k }
   for (i = 1; i <= hm; i++) chk[hum[i]] = (i == 1 ? "first" : (eby[hum[i]] == eby[hum[1]] ? "same-person" : "second-person"))
   for (i = 2; i <= vn; i++) { k = ord[i]; j = i - 1; while (j > 0 && shown[ord[j]] > shown[k]) { ord[j + 1] = ord[j]; j-- } ord[j + 1] = k }
   head = "V\t" cell(path) "\t" cell(ctype) "\t" cell(status) "\t" cell(st != "" ? st : stale) "\t" cell(topres != "" ? topres : firstres) "\t"
-  if (hasgen) print head "generated\t" cell(gen_by) "\t" cell(made_at != "" ? made_at : made_raw) "\t" cell(made_rev) "\t"
-  for (i = 1; i <= vn; i++) { k = ord[i]; print head "verified\t" cell(eby[k]) "\t" cell(shown[k]) "\t" cell(erev[k]) "\t" chk[k] }
+  if (hasgen) print head "generated\t" cell(gen_by) "\t" cell(made_at != "" ? rfc3339(made_at) : made_raw) "\t" cell(made_rev) "\t"
+  for (i = 1; i <= vn; i++) { k = ord[i]; print head "verified\t" cell(eby[k]) "\t" cell(eat[k] != "" ? rfc3339(eat[k]) : eraw[k]) "\t" cell(erev[k]) "\t" chk[k] }
   if (!hasgen && vn == 0) print head "\t\t\t\t"
 }'
+
+# Whether a link to a Markdown file ends at a file inside the bundle, under
+# no name that starts with a dot. OKF 0.3 (3.2) has a consumer read only the
+# files under the bundle root, and lokf leaves such a link out the same way.
+within() {  # <path of a link>
+  local p="$1" t d n=0
+  while [ -L "$p" ]; do
+    n=$((n + 1)); [ "$n" -le 40 ] || return 1
+    t="$(readlink "$p")" || return 1
+    case "$t" in /*) p="$t" ;; *) p="${p%/*}/$t" ;; esac
+  done
+  [ -f "$p" ] || return 1
+  d="$(cd "${p%/*}" 2>/dev/null && pwd -P)" || return 1
+  case "$d/" in "$kdir"/*) ;; *) return 1 ;; esac
+  case "/${d#"$kdir"}/${p##*/}" in */.*) return 1 ;; esac
+  return 0
+}
 
 # An index and a log are no concept in any folder, and KTL Registrar's
 # diataxis.md is none at the bundle's root only.
@@ -490,13 +634,18 @@ facts() {  # every concept in the bundle -> the lines in the table above, V only
   # .md, or a link to one, since mawk stops at a folder. The function returns
   # the exit status of awk, so a read that stopped early never passes for a
   # smaller bundle.
-  find "$bundle/" -name '*.md' -not -path '*/.obsidian/*' | LC_ALL=C sort \
+  find "$bundle/" -mindepth 1 -name '.*' -prune -o -name '*.md' -print | LC_ALL=C sort \
     | KR_BUNDLE="$bundle" awk 'BEGIN { root = ENVIRON["KR_BUNDLE"]; sub(/\/+$/, "", root) }
         { n = $0; sub(/.*\//, "", n); d = $0; sub(/\/+[^\/]*$/, "", d) }
         n != "index.md" && n != "log.md" && !(n == "diataxis.md" && d == root)' \
-    | while IFS= read -r p; do [ -d "$p" ] || printf '%s\n' "$p"; done > "$tmp/files"
+    | while IFS= read -r p; do
+        [ -d "$p" ] && continue
+        if [ -L "$p" ] && ! within "$p"; then continue; fi
+        printf '%s\n' "$p"
+      done > "$tmp/files"
+  : > "$tmp/notype"
   [ -s "$tmp/files" ] || return 0
-  KR_LIST="$tmp/files" KR_BUNDLE="$bundle" awk -v SQ="'" -v rows="${rows:-0}" "$extract" < /dev/null
+  KR_LIST="$tmp/files" KR_BUNDLE="$bundle" awk -v SQ="'" -v rows="${rows:-0}" -v notype="$tmp/notype" "$extract" < /dev/null
 }
 
 # ---- what a person declined ------------------------------------------------------
@@ -1099,9 +1248,28 @@ waiting_feedback() {  # the count ktl-curator and knowledge-feedback.sh use; no 
 # shellcheck disable=SC2016 # awk's own fields, not the shell's
 label_fn='
 function day(t) { return substr(t, 1, 10) }
+# A time of a C line, in the shape RFC 3339 gives it: knowledge-report.sh
+# writes the digits of a fraction of a second after the Z, so times sort.
+function stamp(t,  f) { if (t !~ /Z[0-9]+$/) return t; f = t; sub(/^[^Z]*Z/, "", f); return substr(t, 1, 19) "." f "Z" }
+# A review date that does not read as a day of the calendar is never fresh
+# (OKF 0.3, 5.5).
+function dated(t,  y, m, d, n) {
+  if (t !~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/) return 0
+  y = substr(t, 1, 4) + 0; m = substr(t, 6, 2) + 0; d = substr(t, 9, 2) + 0
+  n = (m == 2) ? ((y % 4 == 0 && (y % 100 != 0 || y % 400 == 0)) ? 29 : 28) : ((m == 4 || m == 6 || m == 9 || m == 11) ? 30 : 31)
+  return m >= 1 && m <= 12 && d >= 1 && d <= n
+}
+function due() { return $5 != "" && (!dated($5) || $5 <= today) }
+function review() { return dated($5) ? $5 : $5 ", which does not read as a date" }
 function edited() { return $9 > 0 && $7 != "" && $8 != "" && $7 > $8 }
 # The rung a concept stands on, which every label, count and sample starts from.
 function rung() { if ($4 == "deprecated") return "retired"; if (edited()) return "edited"; if ($9 > 0) return "person"; if ($10 > 0) return "automation"; return "none" }
+# The words for the lowest rung: where automation checked an earlier text,
+# they say when it checked and when the text changed since.
+function unchecked() {
+  if ($8 == "" && $11 != "" && $7 != "" && $11 < $7) return "edited since automation last checked it (checked " (day($7) == day($11) ? stamp($11) : day($11)) ", edited " (day($7) == day($11) ? stamp($7) : day($7)) ")"
+  return "nobody has checked this yet"
+}
 function who(a) { if (a == "process:ktl-librarian") return "the librarian"; if (a == "process:ktl-curator") return "the curator"; sub(/^(human|process):/, "", a); return a }
 function waits(n) { return n " question" (n == 1 ? " waits" : "s wait") }
 # The reopening: the earliest open question asked on or after the day of the
@@ -1114,15 +1282,34 @@ function reopened(p, n, since,  k, m, f, d, w, i) {
   return "reopened " d " by " who(w) ": " waits(n)
 }
 $1 == "Q" { qlist[$2] = qlist[$2] $3 "\t" $4 "\n" }
-function label(  s, r) {
+# A status that OKF does not define: OKF 0.3 (5.4) reads its concept as not
+# stable. The value is shown when it is one word of at most 40 letters,
+# digits, dots, underscores and hyphens. A longer value, or one with a space
+# in it, could read as the words of a rung, so the label does not carry it.
+function otherstatus(  v) {
+  v = $4; if (v == "" || v == "draft" || v == "stable" || v == "deprecated") return ""
+  return "status " (v ~ /^[A-Za-z0-9._-]+$/ && length(v) <= 40 ? v : "that does not read")
+}
+# A successor is named only when its path holds no round bracket and no
+# control character, for the same reason as a revision below. The range is
+# written out, since an awk without POSIX classes reads [[:cntrl:]] as a set
+# of letters.
+function nameable(p) { return p !~ /[()]/ && p !~ /[\001-\037\177]/ }
+# A revision is shown only when it holds no space and no round bracket: the
+# website finds a concept by the last ` (<path>.md) - ` of its label line, so
+# a revision that held one would give its label to another concept.
+
+function label(  s, r, o) {
   r = rung()
   if (r == "retired") return "retired"
-  if (r == "edited") s = "edited since a person last confirmed it (confirmed " (day($7) == day($8) ? $8 : day($8)) ", edited " (day($7) == day($8) ? $7 : day($7)) ")"
-  else if (r == "person") s = "confirmed by a person" ($8 != "" ? ", " day($8) : "") ($15 != "" ? ", against " $15 : "")
+  if (r == "edited") s = "edited since a person last confirmed it (confirmed " (day($7) == day($8) ? stamp($8) : day($8)) ", edited " (day($7) == day($8) ? stamp($7) : day($7)) ")"
+
+  else if (r == "person") s = "confirmed by a person" ($8 != "" ? ", " day($8) : "") ($15 != "" && $15 !~ /[ ()]/ ? ", against " $15 : "")
   else if (r == "automation") s = "checked by automation only"
-  else s = "nobody has checked this yet"
+  else s = unchecked()
   if ($4 == "draft") s = s ", " ($9 > 0 ? reopened($2, $12, day($8)) : "still a draft")
-  if ($5 != "" && $5 <= today) s = s ", past its review date (" $5 ")"
+  else if ((o = otherstatus()) != "") s = s ", " o
+  if (due()) s = s ", past its review date (" review() ")"
   return s
 }'
 
@@ -1133,7 +1320,7 @@ health() {  # [<the count of concepts not tied to a signed commit>]
   r == "retired" { retired++; next }
   { if (r == "edited") was++; else if (r == "person") confirmed++; else if (r == "automation") auto++; else none++
     if ($4 == "draft") { if ($9 > 0) reop++; else drafts++ }
-    if ($5 != "" && $5 <= today) past++ }
+    if (due()) past++ }
   END { printf "Confirmed by a person: %d of %d · Checked by automation only: %d · Nobody has checked: %d · Drafts: %d · Reopened: %d · Past review date: %d · Edited since confirmed: %d · Retired: %d%s\n", confirmed, n, auto, none, drafts, reop, past, was, retired, (unsigned != "" ? " · Not tied to a signed commit: " unsigned : "") }'
 }
 
@@ -1144,18 +1331,49 @@ bundle_base() {
       if (substr(v, 1, 1) == "\"" || substr(v, 1, 1) == SQ) v = substr(v, 2, length(v) - 2); print v; exit }' "$bundle/index.md" 2>/dev/null || true
 }
 
+# 1 when the root index.md declares OKF 0.2 or earlier, or no version, as
+# lokf reads it, else 0. Its okf_version decides, and else a quoted
+# lokf_version of a profile lokf knows.
+bundle_legacy() {
+  [ -f "$bundle/index.md" ] || { echo 1; return; }
+  awk -v SQ="'" '
+    function value(l, quoted) { sub(/^[^:]*:[ \t]*/, "", l); sub(/[ \t]+#.*$/, "", l); sub(/[ \t]+$/, "", l)
+      if (l ~ /^".*"$/ || l ~ ("^" SQ ".*" SQ "$")) return substr(l, 2, length(l) - 2)
+      return (quoted || l ~ /^(null|Null|NULL|~|\[[ \t]*\])$/) ? "" : l }
+    { sub(/\r$/, "") } NR == 1 { sub(/^\357\273\277/, "") } NR == 1 { if ($0 != "---") exit; next } $0 == "---" { exit }
+    /^okf_version:/ { okf = value($0, 0) } /^lokf_version:/ { lokf = value($0, 1) }
+    END { v = okf; if (v == "" && (lokf == "0.1" || lokf == "0.2" || lokf == "0.3")) v = lokf
+      print (v == "" || v ~ /^0+\.0*[012]$/) ? 1 : 0 }' "$bundle/index.md" 2>/dev/null || echo 1
+}
+
 # A relation target resolved to the path of a concept, as the KTL Curator
 # plugin resolves it:
 #   - an IRI under base_iri, by the path after it;
 #   - any other IRI, as written;
 #   - a relative path, from the root of the bundle and then from the folder
-#     of the citing concept.
+#     of the citing concept, with each `..` taken back a folder, and never
+#     out of the bundle.
+# A path loses its fragment and its query, and a percent-encoded printable
+# ASCII character in it is decoded, as OKF 0.3 section 6 reads a link. Any
+# other percent sequence stays as written. A path that names no file names
+# no concept: an empty one, one that ends in a slash, `.` or `..`, and one
+# that starts with `//`, the address of another host.
 # A concept's id is its `id`, or base_iri and its path without `.md`. The
 # caller sets `base` and fills `order`, `nc` and `cid`, then calls ids().
 # shellcheck disable=SC2016 # awk's own fields, not the shell's
 resolve_fn='
 function ids(  i, p, id) { for (i = 1; i <= nc; i++) { p = order[i]; id = cid[p]; if (id == "") { id = p; sub(/\.md$/, "", id); id = base id }; byid[id] = p } }
-function cut(v,  i) { i = index(v, "#"); return i ? substr(v, 1, i - 1) : v }
+function cut(v,  i, h, n, out) {
+  i = index(v, "#"); if (i) v = substr(v, 1, i - 1)
+  i = index(v, "?"); if (i) v = substr(v, 1, i - 1)
+  out = ""
+  while ((i = index(v, "%")) > 0) {
+    h = toupper(substr(v, i + 1, 2)); n = index("0123456789ABCDEF", substr(h, 1, 1)) * 16 + index("0123456789ABCDEF", substr(h, 2, 1)) - 17
+    if (h !~ /^[0-9A-F][0-9A-F]$/ || n < 32 || n > 126) { out = out substr(v, 1, i); v = substr(v, i + 1); continue }
+    out = out substr(v, 1, i - 1) sprintf("%c", n); v = substr(v, i + 3)
+  }
+  return out v
+}
 function find(id) { return (id in byid) ? byid[id] : "" }
 function resolve(v, from,  d, r) {
   if (v in byid) return byid[v]
@@ -1165,26 +1383,56 @@ function resolve(v, from,  d, r) {
     return find(base v)
   }
   if (base == "") return ""
-  v = cut(v); sub(/^\//, "", v); sub(/\.md$/, "", v)
-  r = find(base v); if (r != "") return r
-  d = from; if (sub(/\/[^\/]*$/, "", d)) return find(base d "/" v)
+  v = cut(v); if (v ~ /^\/\// || v ~ /(^|\/)\.?\.?$/) return ""
+  sub(/^\//, "", v)
+  r = inside(v); if (r != "") { sub(/\.md$/, "", r); r = find(base r); if (r != "") return r }
+  d = from; if (sub(/\/[^\/]*$/, "", d) && (r = inside(d "/" v)) != "") { sub(/\.md$/, "", r); return find(base r) }
   return ""
+}
+# A superseded_by path, as OKF 0.3 section 6 resolves one and lokf reads it:
+# from the folder of the citing concept, or from the root of the bundle when
+# it starts with a slash. When the folder does not hold the concept, a bundle
+# that declares OKF 0.2 or earlier, or no version, tries the root too, as
+# section 12.1 lets lokf. A path that leaves the bundle, or passes a name that starts
+# with a dot, does not name a concept. An IRI resolves as any other target
+# does. The caller fills isconcept with the path of each concept and sets
+# legacy.
+function inside(p,  n, part, i, k, out) {
+  n = split(p, part, "/"); k = 0; p = ""
+  for (i = 1; i <= n; i++) {
+    if (part[i] == "" || part[i] == ".") continue
+    if (part[i] == "..") { if (k == 0) return ""; k--; continue }
+    if (part[i] ~ /^\./) return ""
+    out[++k] = part[i]
+  }
+  for (i = 1; i <= k; i++) p = p (i > 1 ? "/" : "") out[i]
+  return p
+}
+function pathto(v, from,  d, r) {
+  if (v ~ /^[A-Za-z][A-Za-z0-9+.-]*:/ || v ~ /^\/\//) return resolve(v, from)
+  v = cut(v)
+  if (v ~ /^\//) { r = inside(v); return (r in isconcept) ? r : "" }
+  d = from; r = sub(/\/[^\/]*$/, "", d) ? inside(d "/" v) : inside(v)
+  if (!(r in isconcept) && legacy) r = inside(v)
+  return (r in isconcept) ? r : ""
 }'
 
 # The concept that replaced a retired one, as S<TAB>retired<TAB>successor.
-# Its isReplacedBy decides: the first target, in the field or in `relations`,
-# that names a concept of the bundle. ktl-curator writes it on Retire. A
+# Its superseded_by decides, the path OKF 0.3 gives, resolved by pathto, and
+# else its isReplacedBy: the first target, in the field or in `relations`,
+# that names a concept of the bundle. ktl-curator writes superseded_by on Retire. A
 # **Deprecation** line in log.md is history and names no successor.
 successors() {
-  printf '%s\n' "$all" | awk -F'\t' -v base="$(bundle_base)" "$resolve_fn"'
-  $1 == "C" { nc++; order[nc] = $2; st[$2] = $4 }
+  printf '%s\n' "$all" | awk -F'\t' -v base="$(bundle_base)" -v legacy="$(bundle_legacy)" "$resolve_fn"'
+  $1 == "C" { nc++; order[nc] = $2; st[$2] = $4; isconcept[$2] = 1 }
   $1 == "I" { cid[$2] = $3 }
-  $1 == "L" && $3 == "isReplacedBy" { nl++; lp[nl] = $2; lt[nl] = $4 }
+  $1 == "L" && ($3 == "superseded_by" || $3 == "isReplacedBy") { nl++; lp[nl] = $2; lt[nl] = $4; lk[nl] = $3 }
   END {
     ids()
-    for (i = 1; i <= nl; i++) {
+    for (pass = 1; pass <= 2; pass++) for (i = 1; i <= nl; i++) {
+      if ((pass == 1) != (lk[i] == "superseded_by")) continue
       p = lp[i]; if (st[p] != "deprecated" || (p in named)) continue
-      t = resolve(lt[i], p); if (t == "" || t == p) continue
+      t = (lk[i] == "superseded_by") ? pathto(lt[i], p) : resolve(lt[i], p); if (t == "" || t == p) continue
       named[p] = 1; print "S\t" p "\t" t
     }
   }'
@@ -1213,16 +1461,12 @@ disputed() {
 
 labels() {  # [<path>...]
   { successors; disputed; printf '%s\n' "$all"; } | awk -F'\t' -v today="$today" -v want="$*" -v dir="$bundle" "$label_fn"'
-  function held(p,  line, there) {
-    if (p !~ /^[a-z0-9][a-z0-9._\/-]*\.md$/ || p ~ /\.\./) return 0
-    there = (getline line < (dir "/" p)); close(dir "/" p); return there >= 0
-  }
   BEGIN { nw = split(want, w, " "); for (i = 1; i <= nw; i++) pick[w[i]] = 1 }
   $1 == "S" { if (!($2 in after)) after[$2] = $3; next }
   $1 == "G" { if (!($2 in disp)) disp[$2] = $3; next }
   $1 != "C" { next }
   nw && !($2 in pick) { next }
-  { s = label(); if ($4 == "deprecated" && ($2 in after) && after[$2] != $2 && held(after[$2])) s = s ", replaced by " after[$2]
+  { s = label(); if ($4 == "deprecated" && ($2 in after) && after[$2] != $2 && nameable(after[$2])) s = s ", replaced by " after[$2]
     if ($4 != "deprecated" && ($2 in disp)) s = s ", a reader disputed this on " disp[$2]
     seen[$2] = 1; print "- " $3 " (" $2 ") - " s }
   END { for (i = 1; i <= nw; i++) if (!(w[i] in seen)) print "- " w[i] " - no such concept in this bundle" }'
@@ -1233,13 +1477,9 @@ labels() {  # [<path>...]
 # successor, as `labels` prints it.
 unconfirmed_successors() {
   { successors; disputed; printf '%s\n' "$all"; } | awk -F'\t' -v today="$today" -v dir="$bundle" "$label_fn"'
-  function held(p,  line, there) {
-    if (p !~ /^[a-z0-9][a-z0-9._\/-]*\.md$/ || p ~ /\.\./) return 0
-    there = (getline line < (dir "/" p)); close(dir "/" p); return there >= 0
-  }
   function full(p,  s) {  # the label `labels` prints for the concept at row p
     $0 = row[p]; s = label()
-    if ($4 == "deprecated" && (p in after) && after[p] != p && held(after[p])) s = s ", replaced by " after[p]
+    if ($4 == "deprecated" && (p in after) && after[p] != p && nameable(after[p])) s = s ", replaced by " after[p]
     if ($4 != "deprecated" && (p in disp)) s = s ", a reader disputed this on " disp[p]
     return s
   }
@@ -1337,7 +1577,7 @@ repeats() {  # concepts the ledger names more than once: readers keep asking abo
 }
 
 # ---- the curator's queue -----------------------------------------------------
-# A relation is one of the fourteen fields, `relations`, or a whole IRI in a
+# A relation is one of the fifteen fields, `relations`, or a whole IRI in a
 # slot of a domain vocabulary, and resolve_fn resolves its target.
 # Each concept that names another counts once for it, never for itself, and
 # every list here leaves retired concepts out. `queue` prints Worth ten
@@ -1418,7 +1658,7 @@ ranked() {  # queue | lists | isolated | isolated-worklist | isolated-count
       td = jdn(today)
       for (i = 1; i <= nc; i++) {
         p = order[i]; if (!(p in live)) continue; $0 = row[p]
-        if ($5 != "" && $5 > today && jdn($5) - td <= 30) { ns++; soon = soon "- " p " (" $5 ")\n" }
+        if (dated($5) && $5 > today && jdn($5) - td <= 30) { ns++; soon = soon "- " p " (" $5 ")\n" }
       }
       section("Due soon, a review date within 30 days", ns, soon)
       for (k = 1; k <= nd; k++) {
@@ -1437,12 +1677,12 @@ ranked() {  # queue | lists | isolated | isolated-worklist | isolated-count
     for (i = 1; i <= nc; i++) {
       p = order[i]; if (!(p in live)) continue; $0 = row[p]
       why = ""; g = 0
-      if ($5 != "" && $5 <= today) why = also(why, "past its review date (" $5 ")")
+      if (due()) why = also(why, "past its review date (" review() ")")
       if (edited()) why = also(why, "edited since a person last confirmed it")
       else if (p in cmoved) why = also(why, "confirmed by a person, and a source moved since")
       if (why != "") g = 1
       else if ($4 == "draft" && $12 > 0) { g = 2; why = ($9 > 0 ? reopened($2, $12, day($8)) : "still a draft, with an open question") }
-      else if ($10 == 0) { g = 3; why = "nobody has checked this yet" ($4 == "draft" ? ", still a draft" : "") }
+      else if ($10 == 0) { g = 3; why = unchecked() ($4 == "draft" ? ", still a draft" : "") }
       else if ($4 == "draft") { g = 4; why = ($9 > 0 ? "reopened" : "still a draft") }
       else if ($9 == 0) { g = 4; why = "checked by automation only" }
       if (!g) continue
@@ -1544,7 +1784,7 @@ changes() {
     echo "Changes: not compared here, since this folder has no git history"
     return 0
   fi
-  local line st path rel top pfx added=0 changed=0 removed=0 demoted="" ndemoted=0 hidden=0 was now does fb_was led_now led_was
+  local line st path rel top pfx added=0 changed=0 removed=0 demoted="" ndemoted=0 hidden=0 was now wasrow nowrow does fb_was led_now led_was
   # Git names each changed path from the top of the work tree, which is above
   # $root when the sidecar sits in a subfolder of a larger repository.
   top="$(git -C "$root" rev-parse --show-toplevel 2>/dev/null)" || top="$root"
@@ -1558,12 +1798,19 @@ changes() {
     rel="${path#"$pfx"}"; rel="${rel#.lokf/knowledge/}"; rel="${rel#knowledge_bundle/}"
     case "${rel##*/}" in index.md|log.md) continue ;; esac
     [ "$rel" != diataxis.md ] || continue
-    case "$st" in A*) added=$((added + 1)); continue ;; D*) removed=$((removed + 1)) ;; *) changed=$((changed + 1)) ;; esac
-    was="$(git -C "$root" show "HEAD:$path" 2>/dev/null | awk -v path="$rel" -v SQ="'" "$extract" | awk -F'\t' "$label_fn$standing_fn")"
+    case "/$rel" in */.*) continue ;; esac
+    # A Markdown file with no `type` is no concept (OKF 0.3, 3.2), and the
+    # extractor prints no C line for one. So a README.md is not counted, and
+    # a file that gains or loses its `type` is a concept added or removed.
+    wasrow=""; nowrow=""
+    case "$st" in A*) ;; *) wasrow="$(git -C "$root" show "HEAD:$path" 2>/dev/null | awk -v path="$rel" -v SQ="'" "$extract" | awk -F'\t' '$1 == "C"')" ;; esac
+    case "$st" in D*) ;; *) nowrow="$(awk -v path="$rel" -v SQ="'" "$extract" "$top/$path" 2>/dev/null | awk -F'\t' '$1 == "C"')" ;; esac
+    case "${wasrow:+w}${nowrow:+n}" in "") continue ;; n) added=$((added + 1)); continue ;; w) removed=$((removed + 1)) ;; *) changed=$((changed + 1)) ;; esac
+    was="$(printf '%s\n' "$wasrow" | awk -F'\t' "$label_fn$standing_fn")"
     case "$was" in ""|none) continue ;; esac
     ndemoted=$((ndemoted + 1))
     now=""
-    case "$st" in D*) ;; *) now="$(awk -v path="$rel" -v SQ="'" "$extract" "$top/$path" 2>/dev/null | awk -F'\t' "$label_fn$standing_fn")" ;; esac
+    [ -z "$nowrow" ] || now="$(printf '%s\n' "$nowrow" | awk -F'\t' "$label_fn$standing_fn")"
     case "$st:$now" in
       D*)          does="removed" ;;
       *:edited)    does="reads as edited since that confirmation" ;;
@@ -1573,7 +1820,7 @@ changes() {
     case "$rel" in *[!a-z0-9._/-]*) hidden=$((hidden + 1)) ;; *) demoted="${demoted}- ${rel}: ${does}"$'\n' ;; esac
   done < <(
     git -C "$root" -c core.quotePath=false diff --no-renames --name-status HEAD -- .lokf/knowledge knowledge_bundle 2>/dev/null
-    git -C "$root" -c core.quotePath=false ls-files --others --exclude-standard -- .lokf/knowledge knowledge_bundle 2>/dev/null | sed "s/^/A$(printf '\t')/"
+    git -C "$root" -c core.quotePath=false ls-files --others --exclude-standard --full-name -- .lokf/knowledge knowledge_bundle 2>/dev/null | sed "s/^/A$(printf '\t')/"
   )
   echo "Concepts added: $added · changed: $changed · removed: $removed"
   echo "Confirmed by a person, and changed or removed here: $ndemoted"
@@ -1886,7 +2133,7 @@ sample() {  # <seed> <size of the list for a second person> <size of the list of
   }
   $1 == "C" { ttl[$2] = $3; if (rung() == "person") { conf[$2] = 1; m++ } }
   $1 == "I" { src[$2] = $5 }
-  $1 == "V" && $7 == "verified" && $8 ~ /^human:/ {
+  $1 == "V" && $7 == "verified" && $11 != "" {
     id = $8; sub(/^human:/, "", id)
     if (!(($2, id) in named)) { named[$2, id] = 1; who_by[$2] = who_by[$2] (who_by[$2] == "" ? "" : ", ") id }
     if ($11 == "second-person") second[$2] = 1
@@ -2027,17 +2274,28 @@ vocabulary_fit() {
         p = order[i]; s = st[p]; t = ty[p]; gsub(/ /, "", t)
         if (s == "deprecated") continue
         why = ""
-        if (t == "") why = "no type"; else if (!(t in K)) why = "type " ty[p]
+        if (!(t in K)) why = "type " ty[p]
         if (s != "" && s != "draft" && s != "stable") why = why (why == "" ? "" : ", ") "status " s
         if (why == "") continue
         nf++; body = body "- " p ": " why "\n"
-        if (t == "") kind("no type"); else if (!(t in K)) kind(ty[p])
+        if (!(t in K)) kind(ty[p])
         if (s != "" && s != "draft" && s != "stable") kind("status " s)
       }
       if (!nf) { print "Vocabulary fit: fine"; exit }
       print "Vocabulary fit: " nf " concept" (nf == 1 ? " does" : "s do") " not fit the known vocabulary (" kinds ")"
       printf "%s", body
     }'
+  not_concepts
+}
+
+# The Markdown files of the bundle that are no concepts, since they carry no
+# frontmatter or no `type`, as `facts` found them. OKF 0.3 (3.2) lets a
+# bundle hold such a file, a README.md for one. Nothing above counts it or
+# labels it, so a concept that lost its `type` shows here and nowhere else.
+not_concepts() {
+  [ -s "$tmp/notype" ] || return 0
+  awk -v dir="$bundle/" '{ p = $0; if (substr(p, 1, length(dir)) == dir) p = substr(p, length(dir) + 1); sub(/^\//, "", p); n++; body = body "- " p "\n" }
+    END { print "Markdown files with no type, which are not concepts: " n; printf "%s", body }' "$tmp/notype"
 }
 
 # ---- the commands ------------------------------------------------------------

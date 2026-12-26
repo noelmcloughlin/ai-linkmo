@@ -64,9 +64,10 @@
   The exhibit's page, /exhibit/, when prepare.sh found one by its card. It
   shows the exhibit's own pages, served under /exhibit/pages/, in a frame.
   The navigation and the header name it by the card's kind, else its title.
+  The home page's lead reads the rest of the card from the page.
 */ -}}
 {{- if os.FileExists "generated/exhibit.json" -}}
   {{- $card := os.ReadFile "generated/exhibit.json" | transform.Unmarshal -}}
   {{- $.AddPage (dict "kind" "page" "path" "exhibit" "title" $card.title "linkTitle" (or $card.kind $card.title) "layout" "exhibit"
-      "params" (dict "description" $card.lead)) -}}
+      "params" (dict "description" $card.lead "kind" $card.kind "counts" $card.counts "links" $card.links)) -}}
 {{- end -}}

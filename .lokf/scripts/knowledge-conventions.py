@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["pyyaml==6.0.3"]
+# dependencies = ["pyyaml==6.0.5"]
 # ///
 # The parser's half of knowledge-conventions.sh: rules 2, 3, 4, 7, 9, 10, 12,
 # 13, 14, 15, 16, 17 and 18. That script's header lists the rules, and the
@@ -56,8 +56,17 @@ INDEX_BULLET = re.compile(r"^\* \[([^\]]*)\]\(([^)]+)\) - (.*)$")
 # half read `resource` line by line too, the concept's own and each source's
 # and exclusion's, and cut a comment beside it.
 GATE_FIELDS = {"id", "by", "at", "revision", "resource"}
-# The keys those gates find an event under.
-EVENT_KEYS = {"verified", "generated"}
+# The keys those gates and knowledge-report.sh find an event under.
+EVENT_KEYS = {"verified", "generated", "revised"}
+# The fields of a label that knowledge-report.sh reads from one line at the
+# top of the block: a retirement or a draft, the review date, and whether the
+# file is a concept at all.
+LABEL_FIELDS = {"status", "stale_after", "type"}
+# A line that starts in the first column with a name and a colon. A line
+# reader takes it for a key of the block wherever it stands.
+KEY_LINE = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*:")
+# A line that knowledge-report.sh takes for a `resource` at any depth.
+RESOURCE_LINE = re.compile(r"([ \t]*(?:- )?)resource:")
 # The lists those line readers read entry by entry, which must stay in block
 # form. A flow form hides each `resource:` from them, so a source that is
 # gone fails no rule 5 and never moves, and coverage counts nothing for it.
@@ -107,22 +116,38 @@ def reserved(path: Path, bundle: Path) -> bool:
     return path.name in RESERVED or (path.name in ROOT_ONLY and path.parent.resolve() == bundle.resolve())
 
 
+def hidden(path: Path, bundle: Path) -> bool:
+    """Whether a name on the path below the bundle starts with a dot: OKF 0.3 leaves it out of the bundle."""
+    return any(part.startswith(".") for part in path.relative_to(bundle).parts)
+
+
 def plain_spellings(fm_text: str) -> list[str]:
     """Rule 10: what a line reader could not read the way a parser does.
 
     Most checks hold for GATE_FIELDS and EVENT_KEYS alone. A tag, an anchor,
     an alias and a merge key are refused on any field, because a line reader
     resolves none of them, and an alias can stand in for an event or a source
-    wherever it sits.
+    wherever it sits. The spelling of a key holds for every key at the top of
+    the block, since knowledge-report.sh reads `status`, `stale_after` and
+    the other fields of a label line by line too, and the value of each
+    LABEL_FIELDS key there is held as a GATE_FIELDS value is.
     """
     findings: list[str] = []
     stack: list[dict] = []  # one entry per open collection
+    key_rows: set[int] = set()  # the lines a key at the top of the block starts on
+    key_marks: set[tuple[int, int]] = set()  # the line and column each key starts at, at any depth
     lines = fm_text.split("\n")
     found = UNSEEN_BREAK.search(fm_text)
     if found:
         # A parser counts these as lines, so its marks no longer index `lines`.
         return [f"a line break a line reader does not see (U+{ord(found.group()):04X})"]
     commented: set[int] = set()  # the lines already reported for a comment
+    # The line readers cut their rows at tabs, so a tab inside a value moves
+    # every cell after it: an actor out of the cell a gate checks, or a label
+    # onto another concept. A parser admits no other control character.
+    tabbed = next((row for row, line in enumerate(lines) if "\t" in line), None)
+    if tabbed is not None:
+        findings.append(f"a tab at line {tabbed + 2}")
 
     def at(ev) -> str:
         return f"line {ev.start_mark.line + 2}"  # +1 for zero-based, +1 for the opening ---
@@ -155,7 +180,10 @@ def plain_spellings(fm_text: str) -> list[str]:
                 row = ev.start_mark.line
                 if ev.value == "<<" and ev.style is None:
                     findings.append(f"a merge key at {at(ev)}")
-                if ev.value in GATE_FIELDS | EVENT_KEYS:
+                key_marks.add((row, ev.start_mark.column))
+                if len(stack) == 1:
+                    key_rows.add(row)
+                if ev.value in GATE_FIELDS | EVENT_KEYS or len(stack) == 1:
                     # Parsers settle a repeated key in different ways, and a
                     # line reader takes whichever line it meets.
                     if ev.value in top["keys"]:
@@ -174,7 +202,18 @@ def plain_spellings(fm_text: str) -> list[str]:
                 top["key_row"] = row
                 top["expect_key"] = False
                 continue
-            if field in GATE_FIELDS:
+            # The line readers take each line under an event key for a key or
+            # an item of the event. A value there that runs over lines can
+            # hold a line that reads as `at:` or `by:`, and a plain value
+            # where an event belongs is one a line reader may still cut at
+            # its colon, as it does `by:human:ada`.
+            event_key = stack[0]["key"] if stack and stack[0]["key"] in EVENT_KEYS and (len(stack) > 1 or not stack[0]["expect_key"]) else None
+            if event_key:
+                if ev.start_mark.line != ev.end_mark.line:
+                    findings.append(f"a value spanning lines inside {event_key} at {at(ev)}")
+                elif (len(stack) == 1 or (len(stack) == 2 and top["kind"] == "seq")) and not (ev.style is None and ev.value in ("", "~", "null", "Null", "NULL")):
+                    findings.append(f"a plain value where {event_key} should hold an event at {at(ev)}")
+            if field in GATE_FIELDS or (field in LABEL_FIELDS and len(stack) == 1):
                 source = lines[ev.start_mark.line][ev.start_mark.column : ev.end_mark.column]
                 if ev.style in ("|", ">"):
                     findings.append(f"a block scalar for {field} at {at(ev)}")
@@ -184,10 +223,14 @@ def plain_spellings(fm_text: str) -> list[str]:
                     findings.append(f"a {field} on the line below its key at {at(ev)}")
                 elif (ev.style == '"' and "\\" in source) or (ev.style == "'" and "''" in source[1:-1]):
                     findings.append(f"an escape in {field} at {at(ev)}")
-                elif field != "resource" and comment_after(ev):
+                elif field in GATE_FIELDS - {"resource"} and comment_after(ev):
+                    # The report script cuts a comment from a label field, as every line reader cuts one from a resource.
                     findings.append(f"a comment beside {field} at {at(ev)}")
         if isinstance(ev, (yaml.MappingStartEvent, yaml.SequenceStartEvent)):
-            if field in GATE_FIELDS:
+            # lokf reads `generated` and `revised` as one mapping each, and the report script reads a list of them.
+            if isinstance(ev, yaml.SequenceStartEvent) and field in ("generated", "revised") and len(stack) == 1:
+                findings.append(f"a list where {field} should be one mapping at {at(ev)}")
+            if field in GATE_FIELDS or (field in LABEL_FIELDS and len(stack) == 1):
                 findings.append(f"a collection where {field} should be one scalar at {at(ev)}")
             if (
                 ev.flow_style
@@ -237,6 +280,19 @@ def plain_spellings(fm_text: str) -> list[str]:
             continue
         if in_value:
             top["expect_key"] = True
+    # A quoted value or a flow form that runs over lines can hold a line a
+    # parser reads as text and a line reader as a key. A `generated:` there
+    # re-dates the concept's last edit, so a person's earlier confirmation
+    # would read as one of the text as it stands. A `resource:` there, at
+    # any depth, names a source the concept does not have.
+    for row, line in enumerate(lines):
+        found = KEY_LINE.match(line)
+        if found and row not in key_rows:
+            findings.append(f"a line inside a value that reads as the key {found.group()[:-1]} at line {row + 2}")
+            continue
+        found = RESOURCE_LINE.match(line)
+        if found and (row, len(found.group(1))) not in key_marks:
+            findings.append(f"a line inside a value that reads as the key resource at line {row + 2}")
     return findings
 
 
@@ -938,13 +994,13 @@ def main(argv: list[str]) -> int:
     # 9. the toolkit reads a link as the file it points at, and the gates read
     #    it as the path it names, so its events would go unseen.
     for path in sorted(bundle.rglob("*")):
-        if path.is_symlink() and (path.suffix == ".md" or ".obsidian" not in path.parts):
+        if path.is_symlink() and not hidden(path, bundle):
             findings.append(f"{path}: is a symbolic link - a concept is a file of its own, which the gates can read")
     # A folder whose name ends in .md is no concept, and is not read.
     for path in sorted(bundle.rglob("*.md")):
         if path.is_symlink() or not path.is_file():
             continue
-        if ".obsidian" in path.parts or reserved(path, bundle):
+        if hidden(path, bundle) or reserved(path, bundle):
             continue
         findings.extend(check_file(path, bundle, ids, entries, titles, source_ids, source_quotes))
 

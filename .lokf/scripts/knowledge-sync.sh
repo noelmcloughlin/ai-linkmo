@@ -23,9 +23,9 @@
 #   - points the no-Python link to LOKF's schema in .lokf/README.md at the
 #     commit tagged with the lokf floor (the manifest's `floored` rule);
 #   - reports local edits it overwrote, and host files no manifest line names;
-#   - writes the changelog entry under "## [Unreleased]", "### Changed", in
-#     the changelog the host's site shows: one sentence naming the release,
-#     which replaces what earlier syncs wrote there;
+#   - writes the changelog entry, which names the release in one bold
+#     sentence, under "## [Unreleased]", "### Changed", in the changelog the
+#     host's site shows, replacing what earlier syncs wrote there;
 #   - runs the sidecar's checks on the result.
 # It starts from a clean tree, on the current branch or a new one from
 # origin's default branch, and leaves the diff for git to show. Where git
@@ -76,9 +76,9 @@
 #                     lock the pin again from the index and compare, and move
 #                     every workflow change into --held for a person to apply
 #   --held <file>     where --apply writes the held workflow changes
-#   --workflow <step> run one step of knowledge-sync.yaml (read, sync, apply
-#                     or publish), with its inputs in the job's environment;
-#                     only read may leave out the tag
+#   --workflow <step> run one step of knowledge-sync.yaml (read, sync, lock,
+#                     apply or publish), with its inputs in the job's
+#                     environment; only read may leave out the tag
 #
 # KNOWLEDGE_SYNC_INDEX_WAIT, a number of seconds, keeps asking the index for
 # a release it does not show yet, for a sync asked right after the release:
@@ -113,6 +113,7 @@ just_re='^[[:space:]]*"rust-just==[0-9]+\.[0-9]+\.[0-9]+"[[:space:]]*,?[[:space:
 # `floored` rule's line. The second group is the commit, tag or branch the
 # link names.
 readme=".lokf/README.md"
+justfile=".lokf/justfile"
 schema_link_re='(raw\.githubusercontent\.com/nicholsn/lokf|github\.com/nicholsn/lokf/blob)/([^/[:space:]<>()]+)/lokf\.yaml'
 # The workflow's own branch, and the name its commits carry.
 sync_branch="knowledge-sync"
@@ -121,7 +122,7 @@ bot="knowledge-sync[bot]"
 # The manifest's header says what each rule means. The rules this copy of
 # the script knows:
 manifest="knowledge-sync.manifest"
-rules="copy titled pinned always needs core floored"
+rules="copy titled pinned always needs core floored chosen"
 # The site files a host owns. The sync keeps the rest of the site templates,
 # and the deploy workflow, current where site.toml is in website/ or
 # ktl-website/.
@@ -149,7 +150,7 @@ lock_pin() {
   [[ "$wait" =~ ^[0-9]+$ ]] || { echo "KNOWLEDGE_SYNC_INDEX_WAIT is '$wait', not a number of seconds"; return 2; }
   while :; do
     if said="$(cd "$dir" && uv lock --quiet --refresh-package ktl "$@" 2>&1)"; then return 0; fi
-    if (( waited < wait )) && printf '%s' "$said" | grep -qF "no version of ktl=="; then
+    if (( waited < wait )) && grep -qF "no version of ktl==" <<< "$said"; then
       step=$(( wait - waited < 30 ? wait - waited : 30 ))
       echo "   waiting  the index does not show the release yet; asking again in $step s" >&2
       sleep "$step"; waited=$(( waited + step ))
@@ -203,7 +204,7 @@ write_diff() {
     else
       diff -u -L /dev/null -L "b/$f" /dev/null "$now" > "$tmp" || true
     fi
-    if [[ "$f" != "$lock" ]] && ! head -n 1 "$tmp" | grep -q '^Binary files '; then
+    if [[ "$f" != "$lock" ]] && ! grep -q '^Binary files ' < <(head -n 1 "$tmp"); then
       cat "$tmp" >> "$out"
     elif [[ "$side" != host ]]; then
       :
@@ -289,13 +290,23 @@ names_release() { local re="v${2//./[.]}([^0-9]|\$)"; [[ -n "$2" && "$1" =~ $re 
 # The commit, tag or branch a line's link to LOKF's schema names: <line>.
 link_ref() { if [[ "$1" =~ $schema_link_re ]]; then printf '%s\n' "${BASH_REMATCH[2]}"; fi; }
 # Whether a line is a list item whose one link is LOKF's schema, in angle
-# brackets: <line>. GitHub also makes a link of a web address without them,
-# of a word that starts www., and of text in square brackets, so the rest of
-# the line holds none of these.
-link_item() {
-  local re="<https://$schema_link_re>" other='[][<>]|://|www\.'
-  [[ "$1" == "- "* && "$1" =~ $re ]] || return 1
-  [[ ! "${1/"${BASH_REMATCH[0]}"/}" =~ $other ]]
+# brackets: <line>.
+link_item() { [[ -z "$(link_fault "$1")" ]]; }
+# What keeps a line from being such an item, in words, or nothing: <line>.
+# GitHub also makes a link of a web address without angle brackets, of a
+# word that starts www., of an email address and of text in square
+# brackets, so the rest of the line holds none of these.
+link_fault() {
+  local re="<https://$schema_link_re>" other='[][<>]|://|www\.|[[:alnum:]._+-]@[[:alnum:]_-]+\.[[:alnum:]]'
+  if [[ "$1" != "- "* ]]; then
+    echo "the line that links LOKF's schema does not start with \"- \", and the sync writes over only such a line"
+  elif [[ "$1" =~ $re ]]; then
+    if [[ "${1/"${BASH_REMATCH[0]}"/}" =~ $other ]]; then
+      echo "the line that links LOKF's schema holds another link or an email address too, which the sync's line would drop"
+    fi
+  else
+    echo "the line that links LOKF's schema does not give it as an https address in angle brackets, and the sync writes over only such a line"
+  fi
 }
 # Whether a line is the one the floored rule writes for lokf floor <floor>:
 # such an item, linking a commit, that names the floor's release: <line>
@@ -412,59 +423,72 @@ list_re='`[^`]+`((, | and )`[^`]+`)*'
 said_re="The release changed $list_re here|The sync also wrote the template over a local edit of $list_re|None of the sidecar copies this repository carries changed|$list_re is LOKF core from lokf [0-9]+[.][0-9]+[.][0-9]+, the release \`[^\`]+\` pins|The copy here differed from that release's file, a local edit|No plugin change"
 own_entry_re="^- [*][*]The (sidecar copies and the skills pin are|skills pin is) at Knowledge Trust Ladder [[]v[0-9]+[.][0-9]+[.][0-9]+][(]https://[^ ()]+[)][.][*][*]( ($said_re)[.])*\$"
 
+# The awk function that finds the sync's own entries under "## [Unreleased]",
+# for each program that reads them. mark_own() sets own[i] for each, from
+# key[], the file's lines without their CR, with own_entry_re in OWN. An
+# entry that goes on to an indented line, next or after blank lines, is a
+# person's, since Markdown reads that line as part of the entry.
+own_awk='
+function mark_own(   i, j, u, e) {
+  for (i = 1; i <= NR; i++) if (key[i] == "## [Unreleased]") { u = i; break }
+  if (!u) return
+  e = NR + 1
+  for (i = u + 1; i <= NR; i++) if (key[i] ~ /^## /) { e = i; break }
+  for (i = u + 1; i < e; i++) {
+    if (key[i] !~ ENVIRON["OWN"]) continue
+    for (j = i + 1; j < e && key[j] ~ /^[ \t]*$/; j++) ;
+    if (j == e || key[j] !~ /^[ \t]+[^ \t]/) own[i] = 1
+  }
+}'
+
 # The first of the sync's own entries under "## [Unreleased]", or nothing:
-# <changelog>. An entry that goes on to an indented line is a person's.
+# <changelog>.
 own_entry() {
-  OWN="$own_entry_re" awk '
-    { key = $0; sub(/\r$/, "", key) }
-    held != "" { if (key !~ /^[ \t]+[^ \t]/) { print held; found = 1; exit } held = "" }
-    key == "## [Unreleased]" { u = 1; next }
-    u && key ~ /^## / { exit }
-    u && key ~ ENVIRON["OWN"] { held = key }
-    END { if (!found && held != "") print held }' "$1"
+  OWN="$own_entry_re" awk "$own_awk"'
+    { key[NR] = $0; sub(/\r$/, "", key[NR]) }
+    END { mark_own(); for (i = 1; i <= NR; i++) if (own[i]) { print key[i]; exit } }' "$1"
 }
 
 # Add the entry under "## [Unreleased]": in place of the sync's own entries
 # there, at the first one's line, or else at the end of the "### Changed"
 # section, which is added at the end of Unreleased when it is missing. A
 # file with CRLF line endings keeps them, and the added lines get them too.
-# Return 3 when the file has no "## [Unreleased]" heading.
+# A file whose last line has no line end still has none after, so the entry
+# is the one change. Return 3 when the file has no "## [Unreleased]" heading.
 add_entry() {
-  local file="$1" entry="$2" tmp
+  local file="$1" entry="$2" tmp open=0
   tmp="$(mktemp)"
-  if OWN="$own_entry_re" awk -v entry="$entry" '
+  if [[ -s "$file" && -n "$(tail -c 1 "$file")" ]]; then open=1; fi
+  if OWN="$own_entry_re" awk -v entry="$entry" -v open="$open" "$own_awk"'
+    function emit(text) { out[++n] = text }
     { line[NR] = $0; key[NR] = $0; sub(/\r$/, "", key[NR]) }
     END {
       u = 0; e = NR + 1; s = 0; o = 0; nl = ""
       for (i = 1; i <= NR; i++) if (key[i] == "## [Unreleased]") { u = i; break }
       if (u == 0) exit 3
-      if (line[u] ~ /\r$/) nl = "\r"
+      if (line[u] ~ /\r$/ || (open && u == NR && line[1] ~ /\r$/)) nl = "\r"
+      # The last line takes the line end it lacked, as a line may follow it.
+      if (open) line[NR] = line[NR] nl
       for (i = u + 1; i <= NR; i++) if (key[i] ~ /^## /) { e = i; break }
-      for (i = u + 1; i < e; i++)
-        if (key[i] ~ ENVIRON["OWN"] && !(i + 1 < e && key[i + 1] ~ /^[ \t]+[^ \t]/)) { own[i] = 1; if (!o) o = i }
-      if (o) {
-        for (i = 1; i <= NR; i++) if (i == o) { print entry nl } else if (!own[i]) { print line[i] }
-        exit 0
-      }
+      mark_own()
+      for (i = u + 1; i < e; i++) if (own[i]) { o = i; break }
       for (i = u + 1; i < e; i++) if (key[i] ~ /^### Changed[ \t]*$/) { s = i; break }
-      if (s) {
-        t = e
-        for (i = s + 1; i < e; i++) if (key[i] ~ /^### /) { t = i; break }
-        last = s
-        for (i = s + 1; i < t; i++) if (key[i] !~ /^[ \t]*$/) last = i
-        for (i = 1; i <= last; i++) print line[i]
-        if (last == s) print nl
-        print entry nl
+      if (o) {
+        for (i = 1; i <= NR; i++) if (i == o) { emit(entry nl) } else if (!own[i]) { emit(line[i]) }
       } else {
-        last = u
-        for (i = u + 1; i < e; i++) if (key[i] !~ /^[ \t]*$/) last = i
-        for (i = 1; i <= last; i++) print line[i]
-        print nl
-        print "### Changed" nl
-        print nl
-        print entry nl
+        t = e; last = (s ? s : u)
+        if (s) for (i = s + 1; i < e; i++) if (key[i] ~ /^### /) { t = i; break }
+        for (i = last + 1; i < t; i++) if (key[i] !~ /^[ \t]*$/) last = i
+        for (i = 1; i <= last; i++) emit(line[i])
+        if (!s) { emit(nl); emit("### Changed" nl) }
+        if (!s || last == s) emit(nl)
+        emit(entry nl)
+        for (i = last + 1; i <= NR; i++) emit(line[i])
       }
-      for (i = last + 1; i <= NR; i++) print line[i]
+      # The file ends as it did: with a line end, or with none.
+      if (open) sub(/\r$/, "", out[n])
+      for (i = 1; i < n; i++) print out[i]
+      printf "%s%s", out[n], (open ? "" : "\n")
     }' "$file" > "$tmp"; then
     cat "$tmp" > "$file"
     rm -f "$tmp"
@@ -472,6 +496,29 @@ add_entry() {
   fi
   rm -f "$tmp"
   return 3
+}
+
+# The entry a sync to <tag> writes: <host> <its changelog as it stands>
+# <tag> <the release the pin names, or nothing>. It names the release in one
+# bold sentence, and the report and the pull request list the files. Its
+# link starts where the first of the sync's own entries under Unreleased
+# did, so the host's next release carries one entry for every release since
+# its last. "No plugin change" is added for an Obsidian plugin, whose root
+# manifest.json names minAppVersion.
+entry_of() {
+  local host="$1" file="$2" tag="$3" from="$4" earlier="" link tail="" from_re='/compare/(v[0-9]+\.[0-9]+\.[0-9]+)\.\.\.v'
+  link="$repo_url/blob/$tag/CHANGELOG.md"
+  [[ -z "$from" || "$from" == "$tag" ]] || link="$repo_url/compare/$from...$tag"
+  [[ ! -f "$file" ]] || earlier="$(own_entry "$file")"
+  if [[ "$earlier" =~ $from_re && "${BASH_REMATCH[1]}" != "$tag" ]]; then
+    link="$repo_url/compare/${BASH_REMATCH[1]}...$tag"
+  elif [[ -n "$earlier" ]]; then
+    link="$repo_url/blob/$tag/CHANGELOG.md"
+  fi
+  if [[ -f "$host/manifest.json" ]] && grep -q '"minAppVersion"' "$host/manifest.json"; then
+    tail=" No plugin change."
+  fi
+  printf '%s\n' "- **The sidecar copies and the skills pin are at Knowledge Trust Ladder [$tag]($link).**$tail"
 }
 
 # The site's folder, the first of ktl-website/ and website/ that holds
@@ -522,7 +569,7 @@ changelog_of() {
 # The paths a sync may touch: the sidecar's and the site's copies, LOKF
 # core, the pin and its lock, and the README, in the plain characters the
 # templates use. The changelog is the one changelog_of names.
-sync_paths='^(\.github/workflows/knowledge-[a-z]+\.yaml|\.github/PULL_REQUEST_TEMPLATE/knowledge-[a-z]+\.md|\.lokf/scripts/knowledge-[a-z]+\.(sh|py)|\.lokf/m365/[A-Za-z0-9._-]+|\.lokf/(schema/)?domain\.yaml|\.lokf/schema/(run-record|lokf)\.yaml|\.lokf/\.gitattributes|\.lokf/\.gitignore|\.lokf/justfile|\.lokf/pyproject\.toml|\.lokf/uv\.lock|\.lokf/README\.md|(ktl-)?website/.+)$'
+sync_paths='^(\.github/workflows/knowledge-[a-z]+\.yaml|\.github/PULL_REQUEST_TEMPLATE/knowledge-[a-z]+\.md|\.lokf/scripts/knowledge-[a-z]+\.(sh|py)|\.lokf/m365/[A-Za-z0-9._-]+|\.lokf/(schema/)?catalogue\.yaml|\.lokf/schema/(run-record|lokf)\.yaml|\.lokf/\.gitattributes|\.lokf/\.gitignore|\.lokf/justfile|\.lokf/pyproject\.toml|\.lokf/uv\.lock|\.lokf/README\.md|(ktl-)?website/.+)$'
 site_paths='^(ktl-)?website/'
 owned_paths='^(ktl-)?website/(site\.toml|README\.md|assets/css/custom\.css)$'
 plain_path='^[]A-Za-z0-9._/@+[-]+$'
@@ -532,16 +579,59 @@ plain_path='^[]A-Za-z0-9._/@+[-]+$'
 # starts like a diff's header still counts: <file>.
 staged_lines() { git diff --cached -U0 -- "$1" | awk 'body && /^[-+]/ { print; next } /^@@/ { body = 1 }'; }
 
+# The lines a staged change takes out of the changelog, one a line: "own"
+# for an entry an earlier sync wrote, as mark_own finds them in the
+# committed file, or else "other", then a tab, the line's number there, a
+# tab and the line: <changelog>. A last line that only gains the line end
+# it lacked, since the entry now follows it, is not taken out.
+removed_lines() {
+  local old own
+  old="$(mktemp)"
+  git show "HEAD:$1" > "$old" 2>/dev/null || true
+  own=" $(OWN="$own_entry_re" awk "$own_awk"'
+    { key[NR] = $0; sub(/\r$/, "", key[NR]) }
+    END { mark_own(); for (i = 1; i <= NR; i++) if (own[i]) printf "%d ", i }' "$old")"
+  rm -f "$old"
+  git diff --cached -U0 --no-color --no-ext-diff --no-textconv -- "$1" | AT="$own" awk '
+    /^@@ / { n = substr($2, 2); sub(/,.*/, "", n); n += 0; body = 1; was = ""; next }
+    !body { next }
+    /^-/ { k++; text[k] = substr($0, 2); at[k] = n++; was = "-"; next }
+    /^\\/ { if (was == "-") last = k; was = "\\"; next }
+    /^\+/ { t = substr($0, 2); sub(/\r$/, "", t); if (last && !kept && t == text[last]) kept = last; was = "+"; next }
+    { n++; was = " " }
+    END {
+      for (i = 1; i <= k; i++) {
+        if (i == kept) continue
+        t = text[i]; sub(/\r$/, "", t)
+        print (index(ENVIRON["AT"], " " at[i] " ") ? "own" : "other") "\t" at[i] "\t" t
+      }
+    }'
+}
+
+# The lines a staged change adds to the changelog, one a line, without
+# their CR: <changelog>. A last line that only gains the line end it lacked
+# is not added.
+added_lines() {
+  git diff --cached -U0 --no-color --no-ext-diff --no-textconv -- "$1" | awk '
+    /^@@ / { body = 1; was = ""; next }
+    !body { next }
+    /^-/ { last = substr($0, 2); was = "-"; next }
+    /^\\/ { if (was == "-") { gained = last; has = 1 } was = "\\"; next }
+    /^\+/ { t = substr($0, 2); sub(/\r$/, "", t); was = "+"; if (has && !got && t == gained) { got = 1; next } print t; next }
+    { was = " " }'
+}
+
 # --apply, for knowledge-sync.yaml's privileged job, which trusts nothing the
 # patch's maker decided. The patch may edit and add plain files on the paths
-# above and the changelog this checkout's own site.toml names, and move the
-# pin line to <tag>'s version. `uv lock`, run here from the checkout's lock,
+# above and the changelog this checkout's own site.toml names, taking out of
+# that changelog only entries earlier syncs wrote, and must leave the pin at
+# <tag>'s version. `uv lock`, run here from the checkout's lock,
 # must write the patch's lock, so its hashes are the index's
 # (`uv lock --locked` does not compare hashes). A workflow pushed with a
 # token runs on that push with the repository's secrets, so every workflow
 # change goes to <held>, a patch a person applies on top.
 apply_patch() {
-  local patch="$1" held="$2" tag="$3" paths wrong f full lane lines err changelog
+  local patch="$1" held="$2" tag="$3" lock_checked="${4:-}" paths wrong f full lane lines err changelog now
   [[ -f "$patch" ]] || die "no such patch: $patch"
   [[ -z "$(git status --porcelain)" ]] || die "the checkout has changes of its own; --apply takes a clean one"
   paths="$(git -c core.quotePath=false apply --numstat -- "$patch" | cut -f3-)" || die "$patch is not a patch git can read"
@@ -564,6 +654,22 @@ apply_patch() {
     die "the patch does more than edit and add plain files"
   fi
   git apply --index --whitespace=nowarn -- "$patch"
+  # A .gitattributes line can have git and a forge show another file's
+  # change as binary or as generated, which hides it from the review. A
+  # sync's own line sets line endings alone. The lines are read as text and
+  # without a NUL byte, which hides a file's lines from git's diff.
+  while IFS= read -r f; do
+    [[ "${f##*/}" == .gitattributes ]] || continue
+    lines="$(git diff --cached -U0 --text --no-color --no-ext-diff --no-textconv -- "$f" | tr -d '\000' \
+      | awk 'body && /^\+/ { print substr($0, 2); next } /^@@/ { body = 1 }' \
+      | grep -vE '^[[:space:]]*(#.*)?$' \
+      | grep -vE '^[^[:space:]]+([[:space:]]+(-?text|text=auto|eol=(lf|crlf)))+[[:space:]]*$' || true)"
+    if [[ -n "$lines" ]]; then
+      printf '%s\n' "$lines" | sed 's/^/   refused  /' >&2
+      git reset --quiet --hard
+      die "the patch adds a line to $f that sets more than line endings, and such a line can hide another file's change from a reviewer"
+    fi
+  done <<< "$paths"
   # pyproject.toml: the lines the `pinned` rule writes, as it writes them.
   # Each kind (the ktl pin, the floor, the lokf and the rust-just
   # dependency) comes as one line in, over at most one line out; the pin is
@@ -571,11 +677,11 @@ apply_patch() {
   # fixed by name; the versions are resolved again from the index below.
   if ! git diff --cached --quiet -- "$pyproject"; then
     lines="$(staged_lines "$pyproject")"
-    if printf '%s\n' "$lines" | sed 's/^[-+]//' | grep -vqE "$pin_re|$floor_re|$lokf_re|$just_re"; then
+    if grep -vqE "$pin_re|$floor_re|$lokf_re|$just_re" < <(printf '%s\n' "$lines" | sed 's/^[-+]//'); then
       git reset --quiet --hard
       die "the patch changes $pyproject on a line other than the ktl pin, requires-python, or the lokf and rust-just dependencies"
     fi
-    if printf '%s\n' "$lines" | sed 's/^[-+]//' | grep -qE "$pin_re" && [[ "$(printf '%s\n' "$lines" | grep '^+' | sed 's/^+//' | sed -nE "s/$pin_re/\\1/p")" != "${tag#v}" ]]; then
+    if grep -qE "$pin_re" < <(printf '%s\n' "$lines" | sed 's/^[-+]//') && [[ "$(printf '%s\n' "$lines" | grep '^+' | sed 's/^+//' | sed -nE "s/$pin_re/\\1/p")" != "${tag#v}" ]]; then
       git reset --quiet --hard
       die "the patch pins another ktl release than $tag, which this run syncs to, or removes the pin"
     fi
@@ -620,7 +726,61 @@ apply_patch() {
       die "the patch changes $readme other than the floored rule does: one list item linking LOKF's schema alone, in place of another, at a commit, naming the lokf floor"
     fi
   fi
-  if ! git diff --cached --quiet -- "$pyproject" "$lock"; then
+  # The changelog: the entry, in place of what earlier syncs wrote under
+  # Unreleased, which the pull request then says it replaces. The patch adds
+  # that entry once, the "### Changed" heading where Unreleased lacked it,
+  # and blank lines; the pull request vouches for no other added line.
+  if ! git diff --cached --quiet -- "$changelog"; then
+    # The staged file is the default branch's with the entry this copy of
+    # the script writes for <tag>, so the entry's words, link and place are
+    # the script's own. The compare is of what git stores, whatever line
+    # endings the checkout has, and it alone decides: the two checks under
+    # it name the lines of a patch it refuses.
+    local want; want="$(mktemp)"
+    if git show "HEAD:$changelog" > "$want" 2>/dev/null; then
+      now="$(git show "HEAD:$pyproject" 2>/dev/null | pinned || true)"
+      add_entry "$want" "$(entry_of . "$want" "$tag" "${now:+v$now}")" || true
+    fi
+    if ! git show ":$changelog" | cmp -s - "$want"; then
+      rm -f "$want"
+      lines="$(removed_lines "$changelog" | awk -F'\t' '$1 != "own" { print "   refused  line " $2 ": " $3 }')"
+      if [[ -n "$lines" ]]; then
+        printf '%s\n' "$lines" >&2
+        git reset --quiet --hard
+        die "the patch takes lines out of $changelog that no sync wrote, and a sync takes out only its own earlier entries under the Unreleased heading"
+      fi
+      lines="$(added_lines "$changelog" | OWN="$own_entry_re" awk '
+        $0 ~ ENVIRON["OWN"] { if (entries++) print "   refused  " $0; next }
+        $0 == "### Changed" || $0 ~ /^[ \t]*$/ { next }
+        { print "   refused  " $0 }')"
+      if [[ -n "$lines" ]]; then
+        printf '%s\n' "$lines" >&2
+        git reset --quiet --hard
+        die "the patch adds lines to $changelog that a sync does not write: a sync adds its one entry, a \"### Changed\" heading and blank lines alone"
+      fi
+      git reset --quiet --hard
+      die "the patch changes $changelog other than a sync to $tag does: it writes one entry, which names $tag and links $repo_url, under the Unreleased heading"
+    fi
+    rm -f "$want"
+  fi
+  # The pull request says the pin moves to <tag>, so the pin is there once
+  # the patch is on, also where the patch leaves pyproject.toml alone.
+  # Every line that reads as the pin is at <tag>: a second one, in another
+  # list of the file, could be the line this check and the pull request read
+  # while the dependency stays where it was.
+  local where="out of $pyproject"
+  now="$(sed -nE "s/$pin_re/\\1/p" "$pyproject" 2>/dev/null | sort -u || true)"
+  if [[ "$now" != "${tag#v}" ]]; then
+    [[ -z "$now" ]] || where="at v${now//$'\n'/ and v}"
+    git reset --quiet --hard
+    die "the patch leaves the ktl pin $where, not at $tag, which this run syncs to"
+  fi
+  # uv resolves the pin again from the index, and the patch's lock is the
+  # one it writes. To read what a package needs, uv may build it, which runs
+  # that package's code. So the workflow makes this check in its `lock` job,
+  # whose token cannot write, and the job that holds the sync token is told
+  # the check is made and does not run uv.
+  if [[ "$lock_checked" != true ]] && ! git diff --cached --quiet -- "$pyproject" "$lock"; then
     if ! command -v uv >/dev/null 2>&1; then
       git reset --quiet --hard
       die "uv is not installed, and the lock the patch brings is checked with it"
@@ -786,13 +946,50 @@ workflow_sync() {
     [[ -z "$path" ]] || g add -- "$path"
   done < "$changed"
   g diff --cached --binary --no-ext-diff --no-textconv > "$RUNNER_TEMP/sync.patch"
+  output digest "$(sha256_of "$RUNNER_TEMP/sync.patch")"
+}
+
+# The SHA-256 of a file, with the tool the runner has: <file>.
+sha256_of() {
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi
+}
+
+# Stop unless the patch is the one the `sync` job wrote, by the SHA-256 that
+# job gave: a job between the two could put another in the run's artifact.
+# A workflow from before the digest gives none, and the patch is taken.
+same_patch() {
+  [[ -n "${SYNC_PATCH_SHA256:-}" ]] || return 0
+  [[ "$(sha256_of "$1")" == "$SYNC_PATCH_SHA256" ]] \
+    || die "the patch is not the one the sync job wrote: its SHA-256 differs from the one that job gave"
+}
+
+# The `lock` job: every check of the patch, the one uv makes among them, in
+# a job whose token cannot write. Nothing it writes leaves the job but its
+# word that the checks passed: <tag>.
+workflow_lock() {
+  same_patch "$RUNNER_TEMP/sync.patch"
+  apply_patch "$RUNNER_TEMP/sync.patch" "$RUNNER_TEMP/workflows.patch" "$1"
+  output checked true
 }
 
 # The `publish` job, without the token: check and apply the patch, and hold
 # the workflow changes: <tag>.
 workflow_apply() {
-  local held="$RUNNER_TEMP/workflows.patch"
-  apply_patch "$RUNNER_TEMP/sync.patch" "$held" "$1"
+  local held="$RUNNER_TEMP/workflows.patch" self=".lokf/scripts/knowledge-sync.sh" checked=""
+  same_patch "$RUNNER_TEMP/sync.patch"
+  # The `lock` job's word counts for the patch its SHA-256 names, and for no
+  # other: with no SHA-256 given, this step has uv check the lock itself.
+  [[ -z "${SYNC_PATCH_SHA256:-}" ]] || checked="${SYNC_LOCK_CHECKED:-}"
+  apply_patch "$RUNNER_TEMP/sync.patch" "$held" "$1" "$checked"
+  # The job's next step runs this script with the sync token, and the patch
+  # may bring another copy of it. So the checkout keeps the default branch's
+  # copy, and the index, which the commit is made from, keeps the patch's:
+  # no code the patch wrote runs with that token. The copy is moved into
+  # place, so the file this step is read from is not written to.
+  if ! git diff --quiet HEAD -- "$self"; then
+    git show "HEAD:$self" > "$RUNNER_TEMP/knowledge-sync.sh"
+    mv -f "$RUNNER_TEMP/knowledge-sync.sh" "$self"
+  fi
   if [[ -s "$held" ]]; then output held true; else output held false; fi
 }
 
@@ -853,10 +1050,11 @@ held_section() {
 # token without saying why: <token>. Stop when GitHub refuses the token,
 # with 401, or the token cannot see the repository, with 403 or 404; leave
 # any other answer to the push. For a personal access token, set
-# token_expiry and token_days from the expiry GitHub sends.
+# token_expiry to the day GitHub says it expires, and token_soon to 1 when
+# that day is two weeks away or less.
 token_check() {
-  local out status when secs
-  token_expiry="" token_days=""
+  local out status when soon
+  token_expiry="" token_soon=0
   out="$(GH_TOKEN="$1" gh api "repos/${GITHUB_REPOSITORY}" --include --jq .full_name 2>/dev/null | tr -d '\r')" || true
   status="$(printf '%s\n' "$out" | sed -n '1s|^HTTP/[0-9.]* \([0-9]*\).*|\1|p')"
   case "$status" in
@@ -869,10 +1067,13 @@ token_check() {
   esac
   [[ "$1" == github_pat_* || "$1" == ghp_* ]] || return 0
   when="$(printf '%s\n' "$out" | sed -n 's/^[Gg]it[Hh]ub-[Aa]uthentication-[Tt]oken-[Ee]xpiration: *//p')"
-  [[ -n "$when" ]] || return 0
-  secs="$(date -u -d "$when" +%s 2>/dev/null)" || return 0
-  token_expiry="$(date -u -d "@$secs" +%Y-%m-%d)"
-  token_days=$(( (secs - $(date -u +%s)) / 86400 ))
+  when="${when%% *}"
+  [[ "$when" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || return 0
+  token_expiry="$when"
+  # The date two weeks from now, by BSD date, as on macOS, or by GNU date.
+  soon="$(date -u -v+14d +%F 2>/dev/null || date -u -d '+14 days' +%F 2>/dev/null)" || return 0
+  [[ "$soon" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || return 0
+  (( 10#${when//-/} > 10#${soon//-/} )) || token_soon=1
 }
 
 # The `publish` job, with the token: commit the staged change, push the
@@ -881,10 +1082,10 @@ token_check() {
 # `sync` job. Without the token the run succeeds with the patches attached.
 workflow_publish() {
   local tag="$1" token="${SYNC_TOKEN:-}" from="${SYNC_FROM:-}" open="${SYNC_OPEN_PR:-}" open_tag="${SYNC_OPEN_TAG:-}"
-  local declined="${SYNC_DECLINED_PR:-}" lease="${SYNC_LEASE:-}" token_expiry="" token_days="" expiry_line=""
+  local declined="${SYNC_DECLINED_PR:-}" lease="${SYNC_LEASE:-}" token_expiry="" token_soon=0 expiry_line=""
   local held="$RUNNER_TEMP/workflows.patch" heldmd="$RUNNER_TEMP/held.md" body="$RUNNER_TEMP/body.md"
   local subject="chore(sidecar): sync copies and skills pin from $tag"
-  local bt='`' staged=1 link copies added url base changelog
+  local bt='`' staged=1 link copies added url base changelog removed
   changelog="$(changelog_of .)"
   ! git diff --cached --quiet || staged=0
   : > "$heldmd"
@@ -908,7 +1109,7 @@ workflow_publish() {
   token_check "$token" || return 1
   if [[ -n "$token_expiry" ]]; then
     expiry_line="${bt}KNOWLEDGE_SYNC_TOKEN${bt} expires on $token_expiry."
-    if [[ "$token_days" -le 14 ]]; then
+    if [[ "$token_soon" -eq 1 ]]; then
       expiry_line="**$expiry_line** Make a new one before then, as the sidecar's references/automation.md says."
       echo "::warning::KNOWLEDGE_SYNC_TOKEN expires on $token_expiry; make a new one before then."
     fi
@@ -960,10 +1161,16 @@ workflow_publish() {
       echo "There is no $changelog here, so no entry was written."
     elif git diff --cached --quiet -- "$changelog"; then
       echo "$changelog is unchanged: it has the entry already, or it has no Unreleased heading, in which case add the entry by hand."
-    elif [[ "$(staged_lines "$changelog" | grep -c '^-' || true)" != 0 ]]; then
-      echo "$changelog has the entry under its Unreleased heading, where it replaces what earlier syncs wrote."
     else
-      echo "$changelog has the entry under its Unreleased heading and Changed."
+      # An apply step from before this copy leaves the patch's copy of the
+      # script in the checkout, so this code may follow an apply step that
+      # took out a line that no sync wrote.
+      removed=" $(removed_lines "$changelog" | cut -f1 | sort -u | tr '\n' ' ')"
+      case "$removed" in
+        *" other "*) echo "$changelog has the entry under its Unreleased heading. **The patch also takes lines out of $changelog that no sync wrote, so read that file's diff before you merge.**" ;;
+        *" own "*) echo "$changelog has the entry under its Unreleased heading, where it replaces what earlier syncs wrote." ;;
+        *) echo "$changelog has the entry under its Unreleased heading and Changed." ;;
+      esac
     fi
     if [[ -n "$expiry_line" ]]; then
       echo
@@ -985,8 +1192,17 @@ workflow_publish() {
     git commit --quiet -m "$subject"
   # A refresh writes over the last run's commits. An empty lease means the
   # branch must not exist yet. GitHub masks the token in the push address.
-  if ! git push --quiet --force-with-lease="refs/heads/$sync_branch:$lease" "https://x-access-token:${token}@${GITHUB_SERVER_URL#https://}/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/$sync_branch"; then
-    echo "::error::The push was refused. Either the branch moved since this run read it, or KNOWLEDGE_SYNC_TOKEN lacks Contents set to read and write on this repository."
+  local address="https://x-access-token:${token}@${GITHUB_SERVER_URL#https://}/${GITHUB_REPOSITORY}.git" tip
+  if ! git push --quiet --force-with-lease="refs/heads/$sync_branch:$lease" "$address" "HEAD:refs/heads/$sync_branch"; then
+    # The lease refuses a push only when the branch moved, so a branch still
+    # at the commit this run read means GitHub refused the push itself.
+    if ! tip="$(git ls-remote "$address" "refs/heads/$sync_branch")"; then
+      echo "::error::The push was refused. Either the branch moved since this run read it, or KNOWLEDGE_SYNC_TOKEN lacks Contents set to read and write on this repository."
+    elif [[ "${tip%%[[:space:]]*}" == "$lease" ]]; then
+      echo "::error::KNOWLEDGE_SYNC_TOKEN most likely lacks write access to ${GITHUB_REPOSITORY}: GitHub refused the push, and the $sync_branch branch has not moved since this run read it. Give the token this repository, with Contents, Pull requests and Workflows set to read and write. GitHub's own reason is above."
+    else
+      echo "::error::The push was refused, since the $sync_branch branch moved after this run read it, and the lease keeps what was pushed there. The next run reads the branch again."
+    fi
     return 1
   fi
   if [[ -n "$open" ]]; then
@@ -1013,9 +1229,10 @@ workflow_step() {
   case "$step" in
     read) workflow_read "$tag" ;;
     sync) workflow_sync "$tag" ;;
+    lock) workflow_lock "$tag" ;;
     apply) workflow_apply "$tag" ;;
     publish) workflow_publish "$tag" ;;
-    *) die "--workflow takes read, sync, apply or publish, not '$step'" ;;
+    *) die "--workflow takes read, sync, lock, apply or publish, not '$step'" ;;
   esac
 }
 
@@ -1178,8 +1395,9 @@ main() {
   # plain push goes to a branch of the same name. In place, only the sync's
   # own files need to be as committed, so the diff is the sync's alone. The
   # README is the host's but for one line, and the diff is taken from the
-  # file as it stands, so it may hold changes of its own.
-  local dirty
+  # file as it stands, so it may hold changes of its own. The commands
+  # printed for the commit then stage its link alone.
+  local dirty readme_edited=0
   if [[ "$dry" -eq 1 ]]; then
     :
   elif [[ "$in_place" -eq 0 ]]; then
@@ -1203,6 +1421,7 @@ main() {
       printf '%s\n' "$dirty" | sed 's/^/      /' >&2
       return 1
     fi
+    if grep -qxF -- "$readme" <<< "$status_lines"; then readme_edited=1; fi
   fi
   local branch="sync-$tag" base="" previous=""
   if [[ "$branch_mode" -eq 1 ]]; then
@@ -1310,9 +1529,9 @@ main() {
   fi
   echo "   locking  ktl==$version"
   if ! said="$(lock_pin "$proj" ${from[@]+"${from[@]}"})"; then
-    if printf '%s' "$said" | grep -qF "no version of ktl=="; then
+    if grep -qF "no version of ktl==" <<< "$said"; then
       die "no release $tag of ktl on the index: publish the release first, then sync (that order is the point)"
-    elif printf '%s' "$said" | grep -qF "ktl was not found"; then
+    elif grep -qF "ktl was not found" <<< "$said"; then
       die "the index this host's uv settings name has no ktl package, or could not be read; name an index that mirrors PyPI in .lokf/pyproject.toml or uv.toml"
     fi
     die "uv could not lock ktl==$version ($(printf '%s' "$said" | tr '\n' ' ' | cut -c1-300)). A private index needs its credential in UV_INDEX_KNOWLEDGE_USERNAME and UV_INDEX_KNOWLEDGE_PASSWORD"
@@ -1343,7 +1562,7 @@ main() {
   # Read the manifest as data, in the release's order. A copy path must stay
   # in the host's tree and use the templates' plain characters. An unknown
   # rule is kept to report; a line with a field missing stops the sync.
-  local pairs=() titled=() pinned_pairs=() core_pairs=() floored_pairs=() always=() needs=() unknown=() rule a b rest line
+  local pairs=() titled=() chosen=() earlier_copies=() pinned_pairs=() core_pairs=() floored_pairs=() always=() needs=() unknown=() rule a b rest line former
   while IFS= read -r line; do
     line="${line%%#*}"
     read -r rule a b rest <<< "$line" || true
@@ -1354,7 +1573,7 @@ main() {
     esac
     [[ -n "$a" && -n "$b" ]] || die "$tag's $manifest has a $rule line with a field missing: $line"
     case "$rule" in
-      copy|titled|pinned|core|floored)
+      copy|titled|pinned|core|floored|chosen)
         if [[ ! "$b" =~ ^[A-Za-z0-9._/@+-]+$ || "$b" == /* || "$b" == *..* || "$a" == /* || "$a" == *..* ]]; then
           die "$tag's $manifest names a path outside the host, or with a character no template uses: $line"
         fi
@@ -1378,7 +1597,16 @@ main() {
           continue
         fi
         pairs+=("$a:$b")
-        [[ "$rule" != titled ]] || titled+=("$a") ;;
+        [[ "$rule" != titled ]] || titled+=("$a")
+        if [[ "$rule" == chosen ]]; then
+          chosen+=("$a")
+          for former in $rest; do
+            if [[ ! "$former" =~ ^[A-Za-z0-9._/@+-]+$ || "$former" == /* || "$former" == *..* ]]; then
+              die "$tag's $manifest names an earlier copy outside the host, or with a character no template uses: $line"
+            fi
+            earlier_copies+=("$a:$former")
+          done
+        fi ;;
       always) always+=("$a|$b${rest:+ $rest}") ;;
       needs) needs+=("$a:$b:${rest:-is here}") ;;
     esac
@@ -1422,6 +1650,8 @@ main() {
     planned+=("$rel")
   }
 
+  # The line of a justfile that sets `schema`, up to its value.
+  local schema_re='^(export[[:space:]]+)?schema[[:space:]]*:='
   # A template at a release, by default the one being synced:
   # <template> [<templates folder>].
   tpl() { cat "${2:-$new_t}/$1"; }
@@ -1432,7 +1662,7 @@ main() {
     for t in ${titled[@]+"${titled[@]}"}; do
       if [[ "$t" == "$1" ]]; then
         head -n 1 "$2"
-        tpl "$1" "${3:-}" | tail -n +2 | OWN="$(grep -m 1 '^schema := ' "$2" || true)" \
+        tpl "$1" "${3:-}" | tail -n +2 | OWN="$(grep -m 1 -E "$schema_re" "$2" || true)" \
           awk '/^schema := / && ENVIRON["OWN"] != "" { print ENVIRON["OWN"]; next } { print }'
         return
       fi
@@ -1449,6 +1679,30 @@ main() {
       local t="${entry%%:*}" rest="${entry#*:}"
       local copy="${rest%%:*}" why="${rest#*:}"
       if [[ "$t" == "$1" && ( -f "$host/$copy" || -f "$work/after/$copy" ) ]]; then echo "$copy $why"; return; fi
+    done
+  }
+  # Where the host has its vocabulary when <template> is a chosen one and
+  # the host lacks its copy at <copy>; otherwise nothing. "was:" and a path
+  # is a copy under a name the template had before. Any other path is the
+  # file the host's justfile names as its bundle's vocabulary, where that is
+  # not <copy>. The line is read as just takes it: with or without spaces
+  # around `:=`, in either kind of quotes, with a comment after the value. A
+  # value the sync cannot read, such as an expression, is "?", since the
+  # host may name another vocabulary there.
+  chosen_elsewhere() {
+    local t line named former q="'"
+    for t in ${chosen[@]+"${chosen[@]}"}; do
+      [[ "$t" == "$1" ]] || continue
+      for former in ${earlier_copies[@]+"${earlier_copies[@]}"}; do
+        if [[ "${former%%:*}" == "$1" && -f "$host/${former#*:}" ]]; then echo "was:${former#*:}"; return 0; fi
+      done
+      line="$(grep -m 1 -E "$schema_re" "$host/$justfile" 2>/dev/null || true)"
+      [[ -n "$line" ]] || return 0
+      if ! grep -q -E "${schema_re}[[:space:]]*(\"[^\"]*\"|${q}[^${q}]*${q})[[:space:]]*(#.*)?\$" <<< "$line"; then echo "?"; return 0; fi
+      named="$(sed -E "s/${schema_re}[[:space:]]*(\"([^\"]*)\"|${q}([^${q}]*)${q}).*/\\3\\4/" <<< "$line")"
+      while [[ "$named" == ./* ]]; do named="${named#./}"; done
+      [[ -n "$named" && ".lokf/$named" != "$2" ]] && echo ".lokf/$named"
+      return 0
     done
   }
   # Whether a host copy differs from its template at the host's release:
@@ -1489,7 +1743,7 @@ main() {
       }' "$@" "$copy")
   }
 
-  local copied=() same=() added=() absent=() withheld=() pins_only=() overwrote=() pair src dst why want was
+  local copied=() same=() added=() absent=() withheld=() declined=() renamed=() pins_only=() overwrote=() pair src dst why want was elsewhere
   for pair in "${pairs[@]}"; do
     src="${pair%%:*}"; dst="${pair##*:}"
     [[ -f "$new_t/$src" ]] || continue  # a template this release did not have yet
@@ -1497,6 +1751,18 @@ main() {
       why="$(needed "$src")"
       if [[ -z "$why" ]]; then
         absent+=("$dst")
+        continue
+      fi
+      # A vocabulary the sidecar ships is added only where the host holds
+      # it under no earlier name and the justfile names no other: a bundle
+      # validates against one.
+      elsewhere="$(chosen_elsewhere "$src" "$dst")"
+      if [[ "$elsewhere" == was:* ]]; then
+        renamed+=("$dst|${elsewhere#was:}")
+        continue
+      fi
+      if [[ -n "$elsewhere" ]]; then
+        declined+=("$dst|$elsewhere")
         continue
       fi
       # A gitignored sidecar runs no workflow, since a workflow needs the
@@ -1522,9 +1788,12 @@ main() {
         cat "$host/$dst" > "$was"
       fi
       # A copy that differs only on `uses:` lines was bumped by Dependabot;
-      # the template's pins win, and the report says so. awk reads the whole
-      # diff and decides, since diff exits 1 and would fail a pipeline.
-      if awk '/^[<>]/ { if (/uses: /) pin = 1; else other = 1 } END { exit (pin && !other) ? 0 : 1 }' <(diff "$want" "$host/$dst"); then
+      # the template's pins win, and the report says so. A copy that is the
+      # host's release's own differs because this release moved a pin, and
+      # is a plain copy. awk reads the whole diff and decides, since diff
+      # exits 1 and would fail a pipeline.
+      if { [[ -z "$old_dir" ]] || edited_here "$host/$dst" "$was"; } \
+         && awk '/^[<>]/ { if (/uses: /) pin = 1; else other = 1 } END { exit (pin && !other) ? 0 : 1 }' <(diff "$want" "$host/$dst"); then
         pins_only+=("$dst")
         copied+=("$dst")
       elif edited_here "$host/$dst" "$was"; then
@@ -1590,8 +1859,9 @@ main() {
   # host's, line endings too. The line goes only over a list item of its
   # own, as the template's is. Only a person can look up the commit for
   # another floor, so a link that does not name that floor's commit is
-  # reported.
-  local linked=() link_left=() t_floor h_floor t_line hits at h_line h_ref nl
+  # reported, and so is a link beside a lokf line the floor cannot be read
+  # from.
+  local linked=() link_left=() t_floor h_floor t_line hits at h_line h_ref nl fault
   h_floor="$(lokf_floor "$proj/pyproject.toml")"
   for pair in ${floored_pairs[@]+"${floored_pairs[@]}"}; do
     src="${pair%%:*}"; dst="${pair##*:}"
@@ -1615,14 +1885,17 @@ main() {
     if [[ "$h_floor" != "$t_floor" ]]; then
       # The host's own floor, above the release's, or a lokf line the pinned
       # rule left alone and reported.
-      if [[ -n "$h_floor" ]] && ! { [[ "$h_ref" =~ ^[0-9a-f]{40}$ ]] && names_release "$h_line" "$h_floor"; }; then
+      if [[ -z "$h_floor" ]]; then
+        link_left+=("$dst: the sync cannot read the lokf floor from $pyproject, whose lokf line is not written as the template writes it, so check that the link names the commit tagged with the floor, as ktl-librarian's references/audit.md shows")
+      elif ! { [[ "$h_ref" =~ ^[0-9a-f]{40}$ ]] && names_release "$h_line" "$h_floor"; }; then
         link_left+=("$dst: the lokf floor here is $h_floor and the release's is $t_floor, so move the link to the commit tagged v$h_floor, as ktl-librarian's references/audit.md shows")
       fi
       continue
     fi
     if [[ "$h_ref" == "$(link_ref "$t_line")" ]] && names_release "$h_line" "$t_floor"; then continue; fi
-    if ! link_item "$h_line"; then
-      link_left+=("$dst: its link to LOKF's schema is not a list item of its own, the one line the sync writes over, so move the link to the commit tagged v$t_floor, as ktl-librarian's references/audit.md shows")
+    fault="$(link_fault "$h_line")"
+    if [[ -n "$fault" ]]; then
+      link_left+=("$dst: $fault, so move the link to the commit tagged v$t_floor, as ktl-librarian's references/audit.md shows")
       continue
     fi
     nl=1; [[ -z "$(tail -c 1 "$host/$dst")" ]] || nl=0
@@ -1751,6 +2024,14 @@ main() {
   for f in ${link_left[@]+"${link_left[@]}"}; do echo "   link     ${f%%: *} left as it is: ${f#*: }"; done
   for f in ${absent[@]+"${absent[@]}"}; do echo "   absent   $f (never installed here: ktl-sidecar's Step 5 decides, not this script)"; done
   for f in ${withheld[@]+"${withheld[@]}"}; do echo "   absent   $f (not added: .lokf/ is gitignored, and a workflow needs the bundle on a remote branch, as ktl-sidecar's Step 5 says)"; done
+  for f in ${declined[@]+"${declined[@]}"}; do
+    if [[ "${f##*|}" == "?" ]]; then
+      echo "   absent   ${f%%|*} (not added: the sync cannot read the vocabulary that the schema line of $justfile names, and it does not add a second one)"
+    else
+      echo "   absent   ${f%%|*} (not added: $justfile names ${f##*|} as the bundle's vocabulary, and the sync does not add a second one)"
+    fi
+  done
+  for f in ${renamed[@]+"${renamed[@]}"}; do echo "   absent   ${f%%|*} (not added: ${f##*|} is that vocabulary under the name it had before, and the move to the new name is the host's to make)"; done
   for f in ${pins_only[@]+"${pins_only[@]}"}; do echo "   pins     $f differed only on its action pins, which Dependabot bumped here first; the template's pins are back until the skills repository bumps them"; done
   for f in ${unknown[@]+"${unknown[@]}"}; do echo "   unknown  $f: a manifest rule this copy of knowledge-sync.sh does not know; it is left for the next sync, once the copy $tag brings is merged"; done
   for f in ${unlisted[@]+"${unlisted[@]}"}; do echo "   unlisted $f: no line of $tag's manifest names it, so the sync left it as it is"; done
@@ -1794,30 +2075,16 @@ main() {
   fi
 
   # The link compares the two pins, for the report.
-  local link entry_link earlier="" from_re='/compare/(v[0-9]+\.[0-9]+\.[0-9]+)\.\.\.v' tail="" entry changelog_line changelog
+  local link earlier="" entry changelog_line changelog
   if [[ -n "$old_pin" && "$old_pin" != "$tag" ]]; then
     link="$repo_url/compare/$old_pin...$tag"
   else
     link="$repo_url/blob/$tag/CHANGELOG.md"
   fi
-  # The changelog entry is one sentence that names the release; the report
-  # and the pull request list the files. It replaces what earlier syncs
-  # wrote under Unreleased, and its link starts where the first of those
-  # did, so the host's next release carries one entry for every release
-  # since its last. "No plugin change" is added for an Obsidian plugin,
-  # whose root manifest.json names minAppVersion.
+  # The changelog entry replaces what earlier syncs wrote under Unreleased.
   changelog="$(changelog_of "$host")"
   [[ ! -f "$host/$changelog" ]] || earlier="$(own_entry "$host/$changelog")"
-  entry_link="$link"
-  if [[ "$earlier" =~ $from_re && "${BASH_REMATCH[1]}" != "$tag" ]]; then
-    entry_link="$repo_url/compare/${BASH_REMATCH[1]}...$tag"
-  elif [[ -n "$earlier" ]]; then
-    entry_link="$repo_url/blob/$tag/CHANGELOG.md"
-  fi
-  if [[ -f "$host/manifest.json" ]] && grep -q '"minAppVersion"' "$host/manifest.json"; then
-    tail=" No plugin change."
-  fi
-  entry="- **The sidecar copies and the skills pin are at Knowledge Trust Ladder [$tag]($entry_link).**$tail"
+  entry="$(entry_of "$host" "$host/$changelog" "$tag" "$old_pin")"
   local cores=()
   for f in ${cored[@]+"${cored[@]}"}; do cores+=("${f%%|*}"); done
   for f in ${core_edited[@]+"${core_edited[@]}"}; do cores+=("$f"); done
@@ -1950,6 +2217,20 @@ main() {
       echo; echo "Not added, since \`.lokf/\` is gitignored here and a workflow needs the bundle on a remote branch:"; echo
       for f in "${withheld[@]}"; do echo "- \`$f\`"; done
     fi
+    if [[ ${#declined[@]} -gt 0 ]]; then
+      echo; echo "Not added, since the \`schema\` line of \`$justfile\` names the bundle's vocabulary and the sync does not add a second one:"; echo
+      for f in "${declined[@]}"; do
+        if [[ "${f##*|}" == "?" ]]; then
+          echo "- \`${f%%|*}\`: the sync cannot read the file that line names"
+        else
+          echo "- \`${f%%|*}\`: that line names \`${f##*|}\`"
+        fi
+      done
+    fi
+    if [[ ${#renamed[@]} -gt 0 ]]; then
+      echo; echo "Not added, since the host holds the vocabulary under the name it had before, and the move to the new name is the host's to make:"; echo
+      for f in "${renamed[@]}"; do echo "- \`${f%%|*}\`: the host holds it as \`${f##*|}\`"; done
+    fi
     if [[ ${#cored[@]} -gt 0 || ${#core_edited[@]} -gt 0 || ${#core_left[@]} -gt 0 ]]; then
       echo; echo "LOKF core, which the domain vocabulary imports, from the lokf release \`$lock\` pins:"; echo
       for f in ${cored[@]+"${cored[@]}"}; do
@@ -2019,18 +2300,35 @@ main() {
       echo "   The files are synced where they are. Read the diff above; the report names what changed."
     fi
     if [[ "$has_git" -eq 1 && ${#staged[@]} -gt 0 ]]; then
-      local where="the current branch"; [[ "$branch_mode" -eq 0 ]] || where="$branch"
+      local where="the current branch" whole=() part=""
+      [[ "$branch_mode" -eq 0 ]] || where="$branch"
+      for f in "${staged[@]}"; do
+        if [[ "$readme_edited" -eq 1 && "$f" == "$readme" ]]; then part="$f"; else whole+=("$f"); fi
+      done
       if [[ "$ignored" -eq 1 ]]; then
         echo "   The sync also wrote files outside .lokf/, which git shows. Commit them, from $host, on $where:"
+      elif [[ -n "$part" ]]; then
+        echo "   Then commit, from $host, on $where. $part already held uncommitted edits, so take only the hunk with its link to LOKF's schema when git add -p asks:"
       else
         echo "   Then commit, from $host, on $where:"
       fi
       echo ""
-      for i in "${!staged[@]}"; do
-        local line="     ${staged[$i]}"; [[ "$i" -eq 0 ]] && line="   git add ${staged[$i]}"
-        if [[ "$i" -lt $((${#staged[@]} - 1)) ]]; then echo "$line \\"; else echo "$line"; fi
+      for i in ${whole[@]+"${!whole[@]}"}; do
+        local line="     ${whole[$i]}"; [[ "$i" -eq 0 ]] && line="   git add ${whole[$i]}"
+        if [[ "$i" -lt $((${#whole[@]} - 1)) ]]; then echo "$line \\"; else echo "$line"; fi
       done
+      [[ -z "$part" ]] || echo "   git add -p $part"
       echo "   git commit -m \"$subject\""
+      # git commit takes whatever is staged, so work a person staged before
+      # the sync would go into its commit too. The files the commands above
+      # stage whole are the sync's; a README staged with a person's edits is
+      # not, since git add -p takes the link's hunk alone.
+      local prefix others
+      prefix="$(git -C "$host" rev-parse --show-prefix 2>/dev/null || true)"
+      others="$(git -C "$host" diff --cached --name-only 2>/dev/null | grep -vxF -f <(for f in ${whole[@]+"${whole[@]}"}; do printf '%s\n' "$prefix$f"; done) || true)"
+      if [[ -n "$others" ]]; then
+        echo "   Files staged before the sync, such as $(sed -n 1p <<< "$others"), would go into the same commit: commit them first, or unstage them with git restore --staged."
+      fi
     fi
   fi
   # A pull request needs git to show the sync, so only then is a body kept.

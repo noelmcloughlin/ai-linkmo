@@ -33,12 +33,66 @@ ref=$(git -C "$root" rev-parse HEAD 2>/dev/null || echo "${branch:-main}")
 source=$(value source); source=${source%/}
 linkml=$(value linkml); linkml=${linkml%/}
 src_root="$root${source:+/$source}"
-
-# Stop on an SVG that could run a script on the site's address.
-"${tool[@]}" python -I "$here/scripts/check-svg.py" "$src_root/.assets" "$src_root/docs" "$root/.lokf/knowledge" "$here/static"
+# The repository's folders that Hugo serves from the disk as they are,
+# whether git tracks a file or not.
+served=("$src_root/.assets" "$src_root/docs" "$root/.lokf/knowledge")
+# Everything the site reads from the disk as it is, by its path from the
+# repository's root: those folders, the other sources of hugo.toml's mounts,
+# the site's own folders and settings, and generated/, which the steps below
+# fill.
+web=${here##*/}
+disk=("./${source:+$source/}.assets" "./${source:+$source/}docs" "./${source:+$source/}README.md" "./${source:+$source/}SPEC.md" "./${source:+$source/}CHANGELOG.md"
+  ./.lokf/knowledge ./.lokf/ingest.lock.yaml ./.github/workflows/knowledge-federation.yaml
+  "./$web/content" "./$web/layouts" "./$web/assets" "./$web/static" "./$web/data" "./$web/i18n" "./$web/hugo.toml" "./$web/site.toml" "./$web/generated")
+# Each file there with a checksum of what it holds, and each link with a
+# checksum of where it leads. It needs no git, and it sees a file that git
+# ignores, or that was already changed, written again.
+seen() {
+  # shellcheck disable=SC2016 # the inner sh's own $link, not this shell's
+  (cd "$root" && find "${disk[@]}" \( -type f -exec cksum {} + \) -o \( -type l -exec sh -c 'for link do printf "%s %s\n" "$(readlink "$link" | cksum)" "$link"; done' sh {} + \)) 2>/dev/null | LC_ALL=C sort || :
+}
+# Stop when a build, which $1 names, added, changed or removed a file the
+# site reads since $2, what seen() printed before it ran: the site would
+# publish the change unchecked.
+unwritten() {
+  local wrote count
+  wrote=$(LC_ALL=C comm -3 <(printf '%s\n' "$2") <(seen) | sed -e $'s/^\t//' -e '/^$/d' | cut -d' ' -f3- | sed 's#^\./##' | LC_ALL=C sort -u)
+  [ -n "$wrote" ] || return 0
+  echo "prepare.sh: $1 changed what the site reads from the disk, so the site would publish these files unchecked:" >&2
+  head -n 5 <<<"$wrote" | sed 's/^/  /' >&2
+  count=$(wc -l <<<"$wrote")
+  [ "$count" -le 5 ] || echo "  and $((count - 5)) more" >&2
+  echo "prepare.sh: have the build write outside ${source:+$source/}docs/, ${source:+$source/}.assets/, .lokf/knowledge/ and $web/, or commit the files it writes" >&2
+  exit 1
+}
 
 rm -rf "$out"
 mkdir -p "$out/knowledge"
+
+# The exhibit the home page leads with: finished pages of the repository's
+# own, found by their card, a file named exhibit.json. site.toml's exhibit
+# names the card where there are several, and "none" leaves it out. The build
+# command of the card site.toml names runs in the card's folder when its
+# pages are not there. exhibit.py stops on a found card that needs one, since
+# a card in a vendored folder could run any command. The build stops when
+# the command changes a file the site reads from the disk, since the site
+# would publish the change.
+exhibit=$(value exhibit)
+card=
+if [ "$exhibit" != none ]; then
+  found=$("${tool[@]}" python -I "$here/scripts/exhibit.py" find "$root" "$(basename "$here")" "$exhibit")
+  card=$(sed -n 's/^card=//p' <<<"$found")
+  build=$(sed -n 's/^build=//p' <<<"$found")
+  if [ -n "$build" ]; then
+    before=$(seen)
+    echo "prepare.sh: building the exhibit of $card with \`$build\`"
+    (cd "$root/$(dirname "$card")" && bash -c "$build")
+    unwritten "the exhibit's build for $card" "$before"
+  fi
+fi
+
+# Stop on an SVG that could run a script on the site's address.
+"${tool[@]}" python -I "$here/scripts/check-svg.py" "${served[@]}" "$here/static"
 
 # hugo.toml's mounts with the README, SPEC.md, docs/, the changelog and
 # .assets/ read from the source folder. build.sh reads this file last, and
@@ -53,22 +107,9 @@ if [ -n "$source" ]; then
     -e "s#^source = \"\.\./\.assets\"#source = \"../$source/.assets\"#" >"$out/source.toml"
 fi
 
-# The exhibit the home page leads with: finished pages of the repository's
-# own, found by their card, a file named exhibit.json. site.toml's exhibit
-# names the card where there are several, and "none" leaves it out. The card's
-# build command runs in the card's folder when its pages are not there.
-exhibit=$(value exhibit)
-if [ "$exhibit" != none ]; then
-  found=$("${tool[@]}" python -I "$here/scripts/exhibit.py" find "$root" "$(basename "$here")" "$exhibit")
-  card=$(sed -n 's/^card=//p' <<<"$found")
-  build=$(sed -n 's/^build=//p' <<<"$found")
-  if [ -n "$build" ]; then
-    echo "prepare.sh: building the exhibit of $card with \`$build\`"
-    (cd "$root/$(dirname "$card")" && bash -c "$build")
-  fi
-  if [ -n "$card" ]; then
-    "${tool[@]}" python -I "$here/scripts/exhibit.py" copy "$root" "$card" "$out"
-  fi
+# The exhibit's pages, which the card found above names.
+if [ -n "$card" ]; then
+  "${tool[@]}" python -I "$here/scripts/exhibit.py" copy "$root" "$card" "$out"
 fi
 
 # The bundle's own tools: lokf, and the LinkML it is built on, installed as
@@ -181,14 +222,15 @@ for model in ${linkml:+"$root/$linkml"/src/*/schema/*.yaml} "$root"/src/*/schema
 done
 
 # With no schema of its own, the repository still has the one its bundle is
-# written in: the domain vocabulary in .lokf/schema/domain.yaml, on a host
-# whose bundle federates others, or else LOKF core, the copy in .lokf/schema/
-# that a domain vocabulary imports, or else the one in the lokf package the
-# sidecar installs. core.txt holds LOKF core's version, and source.txt the
-# path of the file shown, when the repository has it.
+# written in: the domain vocabulary in .lokf/schema/catalogue.yaml, on a host
+# whose bundle federates others, or in domain.yaml, the name that file had
+# before, or else LOKF core, the copy in .lokf/schema/ that a domain
+# vocabulary imports, or else the one in the lokf package the sidecar
+# installs. core.txt holds LOKF core's version, and source.txt the path of
+# the file shown, when the repository has it.
 if [ ! -d "$out/schema" ]; then
   core="$root/.lokf/schema/lokf.yaml"
-  for model in "$root/.lokf/schema/domain.yaml" "$core"; do
+  for model in "$root/.lokf/schema/catalogue.yaml" "$root/.lokf/schema/domain.yaml" "$core"; do
     [ -f "$model" ] || continue
     gendoc "$model"
     echo "${model#"$root/"}" >"$out/schema/source.txt"
@@ -223,7 +265,9 @@ if [ "$browse" != none ]; then
     if [ -z "$(databases "$browse")" ]; then
       [ -n "$build" ] || { echo "prepare.sh: site.toml's browse names $browse, which holds no database, and no browseBuild writes it" >&2; exit 1; }
       echo "prepare.sh: building $browse with \`$build\`"
+      before=$(seen)
       (cd "$root" && bash -c "$build")
+      unwritten "\`$build\`" "$before"
       [ -n "$(databases "$browse")" ] || { echo "prepare.sh: \`$build\` ran, but $browse still holds no database; set browse to the folder it writes" >&2; exit 1; }
     fi
   elif [ -n "$(databases data)" ]; then
