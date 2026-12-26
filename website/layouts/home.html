@@ -1,13 +1,12 @@
 {{ define "main" }}
 <article class="prose">
-  {{- with os.FileExists "generated/exhibit.json" }}
+  {{- with site.GetPage "/exhibit" }}
   {{- /* An exhibit of the repository's own, found by its card, leads in place of the schema. */ -}}
-  {{- $card := os.ReadFile "generated/exhibit.json" | transform.Unmarshal }}
   <details class="hero" open data-pagefind-ignore>
-    <summary class="eyebrow">On exhibit{{ with $card.kind }} · {{ . }}{{ end }}</summary>
-    <p class="hero__title"><a href="{{ "exhibit/" | relURL }}">{{ $card.title }}</a></p>
-    <p class="hero__lead">{{ $card.lead }}</p>
-    {{- with append $card.links $card.counts }}
+    <summary class="eyebrow">On exhibit{{ with .Params.kind }} · {{ . }}{{ end }}</summary>
+    <p class="hero__title"><a href="{{ .RelPermalink }}">{{ .Title }}</a></p>
+    <p class="hero__lead">{{ .Params.description }}</p>
+    {{- with append .Params.links .Params.counts }}
     <ul class="hero__counts">
       {{- range . }}
       <li><a href="{{ printf "exhibit/#%s" .page | relURL }}">{{ with .number }}<b>{{ . }}</b> {{ end }}<span>{{ .label }}</span></a></li>

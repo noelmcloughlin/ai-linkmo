@@ -77,7 +77,7 @@ esac
 # it is handed bare: it would count zero concepts and say nothing.
 bundle="$root/.lokf/knowledge"
 if [ -d "$bundle" ]; then
-  n="$(find "$bundle/" -name '*.md' -not -path '*/.obsidian/*' -not -name index.md -not -name log.md -not -path "$bundle/diataxis.md" | wc -l | tr -d ' ')"
+  n="$(find "$bundle/" -mindepth 1 -name '.*' -prune -o -name '*.md' -not -name index.md -not -name log.md -not -path "$bundle/diataxis.md" -print | wc -l | tr -d ' ')"
   door="$root/knowledge_bundle"
   if [ -L "$door" ]; then doorway="knowledge_bundle -> $(readlink "$door")"
   elif [ -d "$door" ]; then doorway="knowledge_bundle is a folder or junction"
@@ -129,7 +129,7 @@ if [ -d "$bundle" ]; then
   while IFS= read -r f; do
     [ "$(head -c 3 "$f" | od -An -tx1 | tr -d ' \n')" = "efbbbf" ] && bom_files=$((bom_files + 1))
     grep -q "$cr" "$f" 2>/dev/null && crlf_files=$((crlf_files + 1))
-  done < <(find "$bundle/" -name '*.md' -not -path '*/.obsidian/*')
+  done < <(find "$bundle/" -mindepth 1 -name '.*' -prune -o -name '*.md' -print)
   [ "$crlf_files" -gt 0 ] && warn endings "$crlf_files file(s) use CRLF - the conventions script reads them; other tools may not"
   [ "$bom_files" -gt 0 ] && warn endings "$bom_files file(s) start with a byte order mark - conventions rule 9 reports them"
 fi
@@ -140,7 +140,7 @@ fi
 # frontmatter is read, and a shallow clone, which holds no history to ask, is
 # left to the conventions script.
 if [ -d "$bundle" ] && [ "$ingit" = 1 ] && [ "$(git -C "$root" rev-parse --is-shallow-repository 2>/dev/null)" != true ] && git -C "$root" rev-parse -q --verify HEAD >/dev/null 2>&1; then
-  pins="$(find "$bundle/" -name '*.md' -not -path '*/.obsidian/*' -exec awk '
+  pins="$(find "$bundle/" -mindepth 1 -name '.*' -prune -o -name '*.md' -exec awk '
     FNR == 1 { front = ($0 == "---"); next }
     front && $0 == "---" { front = 0 }
     front && /^[ \t-]*revision:[ \t]*"?[0-9a-f]+"?[ \t]*$/ {
@@ -348,6 +348,21 @@ fi
 if [ -n "$loose" ]; then
   info schema "schema files at the root of .lokf/: $loose - git mv them into .lokf/schema/ and point the schema line and [tool.lokf] schema into schema/"
 fi
+# domain.yaml is the name the domain catalogue vocabulary had before. A domain
+# host that still names it, or holds it and names no catalogue.yaml, keeps
+# its build, and the sync adds no second vocabulary beside it, so the move to
+# catalogue.yaml is the host's to make.
+if [ -f "$root/.github/workflows/knowledge-federation.yaml" ]; then
+  if [ "${jschema##*/}" = domain.yaml ]; then
+    info schema "the justfile's schema line names $jschema, the name catalogue.yaml had before - a sync adds no second vocabulary beside it; move to catalogue.yaml by hand, as ktl-librarian's references/domain-vocabulary.md says"
+  elif [ ! -f "$root/.lokf/schema/catalogue.yaml" ]; then
+    for f in schema/domain.yaml domain.yaml; do
+      [ -f "$root/.lokf/$f" ] || continue
+      info schema ".lokf/$f is catalogue.yaml under the name it had before - a sync adds no second vocabulary beside it; move to catalogue.yaml by hand, as ktl-librarian's references/domain-vocabulary.md says"
+      break
+    done
+  fi
+fi
 # The gate, the release and the scheduled librarian install the toolkit with
 # `uv sync --locked`, which fails when git holds no lock to install from.
 if [ "$ingit" = 1 ] && [ "$tracked" = tracked ] && [ -f "$root/.lokf/pyproject.toml" ] && [ -f "$root/.github/workflows/knowledge-registrar.yaml" ] \
@@ -467,15 +482,15 @@ fi
 if [ -d "$bundle" ] && [ ! -f "$root/.lokf/scripts/knowledge-report.sh" ]; then
   script_gaps="${script_gaps}${script_gaps:+, }.lokf/scripts/knowledge-report.sh missing, so ktl-curator and an earlier ktl-docent must work each trust label out by hand"
 fi
-# The copies compared are the `copy` lines of the templates' own
-# knowledge-sync.manifest, which knowledge-sync.sh holds at the release's
-# bytes.
+# The copies compared are the `copy` and `chosen` lines of the templates'
+# own knowledge-sync.manifest, which knowledge-sync.sh holds at the
+# release's bytes.
 if [ -n "$templates" ] && [ -d "$root/.lokf" ] && [ ! -f "$templates/knowledge-sync.manifest" ]; then
   warn copies "${templates#"$root"/} has no knowledge-sync.manifest, so the installed sidecar predates it and the host's copies were not compared; reinstall the sidecar at the release .lokf/pyproject.toml pins"
 elif [ -n "$templates" ] && [ -d "$root/.lokf" ]; then
   drift="$script_gaps"
   while read -r rule template copy _; do
-    [ "$rule" = copy ] || continue
+    case "$rule" in copy|chosen) ;; *) continue ;; esac
     src="$templates/$template"; dst="$root/$copy"
     [ -f "$dst" ] || continue
     [ -f "$src" ] || { drift="${drift}${drift:+, }$copy (the installed sidecar lists it and lacks it)"; continue; }

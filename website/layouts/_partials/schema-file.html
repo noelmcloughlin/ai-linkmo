@@ -5,7 +5,8 @@
   package. "package" names that package: the one site.toml's schema names
   with pkg:, or lokf for LOKF core from the lokf package. "core" is LOKF
   core's version when the repository has no schema of its own, and empty
-  otherwise. "domain" is true for the domain vocabulary in .lokf/schema/.
+  otherwise. "domain" is true for the domain vocabulary in .lokf/schema/,
+  under its name or the one it had before.
 */ -}}
 {{- $out := false -}}
 {{- $path := "" }}{{ with resources.Get "gendoc/source.txt" }}{{ $path = .Content | strings.TrimSpace }}{{ end -}}
@@ -20,7 +21,7 @@
     {{- if ne $rel $name }}{{ (. | resources.Copy (printf "schema/%s" $rel)).Publish }}{{ end -}}
   {{- end -}}
   {{- with resources.Get (printf "gendoc/%s" $name) -}}
-    {{- $out = dict "file" (. | resources.Copy (printf "schema/%s" $name)) "path" $path "package" $package "core" $core "domain" (eq $path ".lokf/schema/domain.yaml") -}}
+    {{- $out = dict "file" (. | resources.Copy (printf "schema/%s" $name)) "path" $path "package" $package "core" $core "domain" (in (slice ".lokf/schema/catalogue.yaml" ".lokf/schema/domain.yaml") $path) -}}
   {{- end -}}
 {{- end -}}
 {{- return $out -}}

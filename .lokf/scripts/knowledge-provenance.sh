@@ -195,7 +195,10 @@ human_events() {  # path -> events, reading the concept on stdin
   # Returns the value after the key, less one pair of enclosing quotes, and sets
   # `strange` on an unclosed or inner quote, a `\` escape, a trailing comment or
   # a leading indicator, which a parser reads another way.
+  # A tab or another control byte inside the value is strange too: each row
+  # below is cut at its tabs, so one in a value would move the cells after it.
   function val(s,  q, n) { sub(/^[^:]*:[[:space:]]*/, "", s); sub(/[[:space:]]+$/, "", s); q = substr(s, 1, 1); n = length(s)
+    if (s ~ /[\001-\037\177]/) strange = 1
     if (q == "\"" || q == "'"'"'") { if (n < 2 || substr(s, n) != q) { strange = 1; return s }
       s = substr(s, 2, n - 2); if (index(s, q) || (q == "\"" && index(s, "\\"))) strange = 1; return s }
     if (s ~ /[[:space:]]#/ || s ~ /^[!&*|>@`%#]/) strange = 1
@@ -207,7 +210,7 @@ human_events() {  # path -> events, reading the concept on stdin
   function kv(l,  k) { k = l; sub(/:.*/, "", k); sub(/^[[:space:]]+/, "", k); strange = 0
     if (k == "by") by = val(l); else if (k == "at") at = val(l); else if (k == "revision") rev = val(l); else odd = 1
     if (strange) odd = 1 }
-  function actor(a) { return a !~ /\\/ && (a ~ /^(human|process):[^[:space:]]+$/ || a ~ "^[^[:space:]/]+/[^[:space:]/]+$") }
+  function actor(a) { return a !~ /\\/ && (a ~ /^[^[:space:]:\/]+:[^[:space:]]+$/ || a ~ "^[^[:space:]/]+/[^[:space:]/]+$") }
   # Any edit a parser could read must change the output, so an unreadable
   # file gives one line that holds everything up to the closing delimiter,
   # with control bytes YAML forbids in place of its tabs and line ends.
@@ -253,8 +256,9 @@ human_events() {  # path -> events, reading the concept on stdin
   !seen && /[^[:space:]]/ && !/^[[:space:]]*#/ { seen = 1; if (/^[[:space:]]/) unread() }
   /^["'"'"'?{[<!&*:|>]/ || /^(verified|generated)[[:space:]]+:/ { emit(); inv = 0; unread(); next }
   # The id keys every event of the concept: a strange id, or a second `id`
-  # line, makes the file unreadable.
-  /^id:/ { strange = 0; cid = val($0); if (strange || ++ids > 1) unread() }
+  # line, makes the file unreadable. An id that holds a control byte keys
+  # no row, and the path keys them, so the cells of the row stay where they are.
+  /^id:/ { strange = 0; cid = val($0); if (strange || ++ids > 1) unread(); if (cid ~ /[\001-\037\177]/) cid = "" }
   /^(verified|generated):/ { emit(); inv = 1; kind = $0; sub(/:.*/, "", kind); rest = $0; sub(/^(verified|generated):[[:space:]]*/, "", rest); sub(/[[:space:]]+$/, "", rest)
     if (rest ~ /^\{/) { flowseq = 0; flowbuf = rest; inv = 0; if (index(rest, "}")) flushflow(); else inflow = 1 }
     else if (rest ~ /^\[/) { flowseq = 1; flowbuf = rest; inv = 0; if (index(rest, "]")) flushflow(); else inflow = 1 }

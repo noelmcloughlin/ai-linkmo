@@ -56,9 +56,9 @@ lokf-check-refs:
     @grep -qx 'name = "pyshacl"' uv.lock 2>/dev/null || echo "SHACL shapes not checked: give lokf the shacl extra in pyproject.toml, then run uv lock"
     uv run lokf validate {{ _schema }} --check-refs --check-excerpts $(grep -qx 'name = "pyshacl"' uv.lock 2>/dev/null && echo --shacl) {{ bundle }}
 
-# The scheduled librarian writes one run record a run into runs/, through a
-# pull request of its own. A record is not a concept, so the recipes above
-# leave it alone.
+# The scheduled librarian keeps one run record a run in runs/ on the branch
+# knowledge-run-records, and does not open a pull request for it. A record
+# is not a concept, so the recipes above leave it alone.
 #
 # Check each run record in runs/ against schema/run-record.yaml
 lokf-check-runs:

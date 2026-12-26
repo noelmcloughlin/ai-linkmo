@@ -24,31 +24,32 @@ This is the Microsoft 365 Copilot build of the ktl-docent skill from [knowledge-
 
 1. **Read `SNAPSHOT.md` once per conversation.** It names the repository, the revision and the build date. Every answer carries them.
 2. **Bundle first.** Read `knowledge/index.md`: its header (title, description) and table of contents. Do not read the whole bundle. Pick one to three candidate concepts from the TOC bullets and descriptions, and open only those.
-3. **Widen along the graph, not by search.** If a concept half-answers, follow its typed relations (`dependsOn`, `isPartOf`, `hasPart`, `about`, `references`, `derivedFrom`, `relatedTo`, `sameAs`, `definedBy`, `source`, `measures`, `memberOf`, `holder`, `isReplacedBy`) to the next concept in `knowledge/`.
+3. **Widen along the graph, not by search.** If a concept half-answers, follow its typed relations (`dependsOn`, `isPartOf`, `hasPart`, `about`, `references`, `derivedFrom`, `relatedTo`, `sameAs`, `definedBy`, `source`, `measures`, `memberOf`, `holder`, `isReplacedBy`, `superseded_by`) to the next concept in `knowledge/`.
 4. **Weigh what you found.** Derive each concept's trust label from its frontmatter (table below). Prefer *confirmed by a person*; treat *edited since a person last confirmed it* as unconfirmed, because the person confirmed an earlier text; use drafts and unchecked concepts, but say so; treat *retired* as history, not fact; treat *past its review date* as possibly stale.
 5. **Say what you could not check.** Versions, endpoints, numbers and paths are summaries in the bundle; the concept's `resource` is authoritative, and this skill cannot open it. Where a `sources` entry carries an `excerpt`, give it as the passage the bundle quotes from that resource: it is the only part of the source the snapshot holds. State the value as the bundle gives it, say it was not checked at the source, and give the reader the source as a link (see [Source links](#source-links)). Give the link also when the question is about the present and the only concept is *nobody has checked this yet* or *edited since a person last confirmed it*. If the agent has another tool that can open that link, use it and say that you did.
 6. **Answer with a footing.** Give the answer, then what it rests on: each concept (title, path) with its label, and the snapshot. Use plain words: the label names below, never RDF/IRI/tier.
-7. **Stop at the edge of the bundle.** When no concept is relevant, or the only one is retired or stale and the question hinges on being current, say the bundle does not cover it. A retired concept's `isReplacedBy` may name the concept that replaced it: answer from that concept first. Do not fill the gap from general knowledge as if it came from the repository. An answer from another knowledge source the agent has is fine when you name that source.
+7. **Stop at the edge of the bundle.** When no concept is relevant, or the only one is retired or stale and the question hinges on being current, say the bundle does not cover it. A retired concept's `superseded_by` or `isReplacedBy` may name the concept that replaced it: answer from that concept first. Do not fill the gap from general knowledge as if it came from the repository. An answer from another knowledge source the agent has is fine when you name that source.
 8. **Hand the gap back.** For a miss or a disagreement, end the answer with one entry the reader can paste into the repository's feedback (see [Reporting a gap](#reporting-a-gap)). Never claim the gap was recorded.
 
 ## Trust labels (the same words ktl-curator uses)
 
 | Say | When |
 | --- | --- |
-| Confirmed by a person | any `verified[].by` starts with `human:` |
-| Checked by automation only | `verified` holds events, none by a `human:` actor |
-| Nobody has checked this yet | no `verified` key, or one with no events |
+| Confirmed by a person | a current `human:` event |
+| Checked by automation only | current events, none by a person |
+| Nobody has checked this yet | no current event |
 | Still a draft / Reopened | `status: draft` with no `human:` `verified` event / with one: say the confirmation first, then when it was reopened, by whom, and how many questions wait |
-| Edited since a person last confirmed it | `generated.at` is later than the latest `human:` `verified[].at` |
-| Past its review date | `stale_after` is on or before today |
+| Edited since a person last confirmed it | edited after the latest `human:` event |
+| Past its review date | `stale_after` is today or earlier, or unreadable |
 | Retired | `status: deprecated` |
 
-A bare `verified: { by, at }` counts as one event. Absent `status` means stable. Give each concept's labels on one line, in the order and form below. The repository's report script prints them the same way, so a reader sees the same words in Copilot and in the repository.
+A bare `verified: { by, at }` counts as one event, and an event counts only with both `by` and `at`. An event is current when not earlier than the last edit, the later of `generated.at` and `revised.at`. When the time of an edit does not read, no event is current, and none counts as a person's. Absent `status` means stable. Give each concept's labels on one line, in the order and form below. The repository's report script prints them the same way, so a reader sees the same words in Copilot and in the repository.
 
-- Label a *retired* concept *retired*, and give it no other label. Add *replaced by* and the path of the concept that replaced it: the first that its `isReplacedBy` names.
-- Otherwise, start with the first of *edited since a person last confirmed it*, *confirmed by a person*, *checked by automation only* and *nobody has checked this yet* that applies. Add *still a draft*, then *past its review date*, where they apply.
+- Label a *retired* concept *retired*, and give it no other label. Add *replaced by* and the path of the concept that replaced it: the one its `superseded_by` names, or else the first that its `isReplacedBy` names.
+- Otherwise, start with the first of *edited since a person last confirmed it*, *confirmed by a person*, *checked by automation only* and *nobody has checked this yet* that applies. Add *still a draft*, then *past its review date*, where they apply. Where `status` holds a value other than `stable`, `draft` and `deprecated`, the concept is not stable: add *status* and the value when it is one word, and *status that does not read* otherwise.
 - After *confirmed by a person*, give the date of the latest `human:` event. When that event carries a `revision`, add "against" and the revision: a commit hash cut to its first seven characters, a `sha256:` digest cut to the seven after `sha256:`, or an ETag as written.
 - *Edited since a person last confirmed it* takes the place of *confirmed by a person*, because the person confirmed an earlier text. Give both dates, as in "(confirmed 2026-09-01, edited 2026-09-20)", or both full times when they fall on one day. Compare `generated.at` with the latest `human:` `verified[].at` whole, as strings, never cut to the day: an edit at 14:00 follows a confirmation at 10:00 the same day. Use the v0.1 `timestamp` where `generated.at` is missing. A concept with neither cannot carry this label.
+- Say *edited since automation last checked it* in place of *nobody has checked this yet* where automation checked an earlier text, with both days, as in "(checked 2026-11-26, edited 2026-12-03)".
 - After *past its review date*, give the `stale_after` date in brackets. Compare it with today's date, not the snapshot's: a concept can pass its review date after the snapshot was built.
 
 ## Finding the right concept
