@@ -39,7 +39,8 @@ on:
       - "knowledge_bundle/**" # the bundle's second name: a link by default, a real folder on a host rearranged by hand
       - ".github/workflows/knowledge-registrar.yaml"
   schedule:
-    - cron: "0 6 * * 1" # Mondays at 06:00 UTC
+    # Away from the start of the hour, when GitHub delays scheduled runs most.
+    - cron: "17 6 * * 1" # Mondays at 06:17 UTC
   workflow_dispatch:
 
 # Least-privilege default: no token scope unless a job opts in, the
@@ -273,7 +274,10 @@ jobs:
             # Returns the value after the key, less one pair of enclosing quotes, and sets
             # `strange` on an unclosed or inner quote, a `\` escape, a trailing comment or
             # a leading indicator, which a parser reads another way.
+            # A tab or another control byte inside the value is strange too: each row
+            # below is cut at its tabs, so one in a value would move the cells after it.
             function val(s,  q, n) { sub(/^[^:]*:[[:space:]]*/, "", s); sub(/[[:space:]]+$/, "", s); q = substr(s, 1, 1); n = length(s)
+              if (s ~ /[\001-\037\177]/) strange = 1
               if (q == "\"" || q == "'"'"'") { if (n < 2 || substr(s, n) != q) { strange = 1; return s }
                 s = substr(s, 2, n - 2); if (index(s, q) || (q == "\"" && index(s, "\\"))) strange = 1; return s }
               if (s ~ /[[:space:]]#/ || s ~ /^[!&*|>@`%#]/) strange = 1
@@ -287,7 +291,7 @@ jobs:
             function kv(l,  k) { k = l; sub(/:.*/, "", k); sub(/^[[:space:]]+/, "", k); strange = 0
               if (k == "by") by = val(l); else if (k == "at") at = val(l); else if (k == "revision") rev = val(l); else odd = 1
               if (strange) odd = 1 }
-            function actor(a) { return a !~ /\\/ && (a ~ /^(human|process):[^[:space:]]+$/ || a ~ "^[^[:space:]/]+/[^[:space:]/]+$") }
+            function actor(a) { return a !~ /\\/ && (a ~ /^[^[:space:]:\/]+:[^[:space:]]+$/ || a ~ "^[^[:space:]/]+/[^[:space:]/]+$") }
             # Two revisions of a file must differ here whenever they differ in what a
             # parser could read, or an edit inside an unreadable block passes unseen.
             # So a file holds one unreadable line, and that line carries everything up
@@ -338,8 +342,9 @@ jobs:
             !seen && /[^[:space:]]/ && !/^[[:space:]]*#/ { seen = 1; if (/^[[:space:]]/) unread() }
             /^["'"'"'?{[<!&*:|>]/ || /^(verified|generated)[[:space:]]+:/ { emit(); inv = 0; unread(); next }
             # The id keys every event of the concept: a strange id, or a second `id`
-            # line, makes the file unreadable.
-            /^id:/ { strange = 0; cid = val($0); if (strange || ++ids > 1) unread() }
+            # line, makes the file unreadable. An id that holds a control byte keys
+            # no row, and the path keys them, so the cells of the row stay where they are.
+            /^id:/ { strange = 0; cid = val($0); if (strange || ++ids > 1) unread(); if (cid ~ /[\001-\037\177]/) cid = "" }
             /^(verified|generated):/ { emit(); inv = 1; kind = $0; sub(/:.*/, "", kind); rest = $0; sub(/^(verified|generated):[[:space:]]*/, "", rest); sub(/[[:space:]]+$/, "", rest)
               if (rest ~ /^\{/) { flowseq = 0; flowbuf = rest; inv = 0; if (index(rest, "}")) flushflow(); else inflow = 1 }
               else if (rest ~ /^\[/) { flowseq = 1; flowbuf = rest; inv = 0; if (index(rest, "]")) flushflow(); else inflow = 1 }
@@ -541,7 +546,7 @@ jobs:
             # A GitHub login is letters, digits and hyphens; the schema's actor
             # pattern accepts more, and an id nobody can be looked up under
             # must not read as a person's confirmation.
-            if ! printf '%s\n' "$actor" | grep -qE '^[A-Za-z0-9][A-Za-z0-9._-]*$'; then
+            if ! grep -qE '^[A-Za-z0-9][A-Za-z0-9._-]*$' <<< "$actor"; then
               echo "unbacked: human:${actor} is not a login this gate can check (letters, digits, . _ - only)."
               unbacked+=("$actor")
               continue

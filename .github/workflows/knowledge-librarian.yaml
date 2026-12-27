@@ -6,6 +6,11 @@ name: Knowledge Librarian
 # -> no PR; a scheduled week with nothing waiting for the librarian runs no
 # agent; and it is inert until KNOWLEDGE_LIBRARIAN_ENABLED is set to "true".
 #
+# The schedule fires every day, and a scheduled run goes ahead on one weekday
+# of this repository's own: KNOWLEDGE_LIBRARIAN_DAY when it is set, else the
+# one the repository's numeric ID picks. Repositories that share one agent
+# account share its usage limit, so their weekly runs fall on different days.
+#
 # A scheduled run also reads what became of the pull requests this workflow
 # opened before. While one is still open it opens no second one beside it.
 # And what a person declined, by closing one without merging, it does not
@@ -19,20 +24,33 @@ name: Knowledge Librarian
 # nothing it made from it. `apply`, on a runner the agent never shared, with
 # a read-only token, applies that file with the default branch's pen and
 # toolkit, validates the result and hands `publish` the bundle change as a
-# patch artifact. Only `publish`, which runs no agent code, holds the
-# contents-write / pull-requests-write token used to push the branch and open
-# the PR, so a compromised agent cannot reach it.
+# patch artifact. Only `publish` and `keep`, which do not run agent code,
+# hold a token that can write: `publish` pushes the branch and opens the PR,
+# and `keep` commits the run record, so a compromised agent cannot reach
+# either.
 #
-# Every run that gets past the switch also leaves a run record: which skill,
+# Every run that gets past the switch on its day leaves a run record: which skill,
 # model and harness ran, on which commit, which checks ran and how the run
 # ended. `record`, read-only and with no agent, writes it from what the other
 # jobs report and checks it against .lokf/schema/run-record.yaml. `keep`
-# adds it to one standing pull request of run records, from the branch
-# knowledge-run-records, which a person merges when they choose. A run whose
-# record could not be written fails `record`, and blocks nothing else.
+# commits it to the branch knowledge-run-records, under .lokf/runs/, where
+# the records gather. They do not go through a pull request, so a clone's
+# default branch holds only the records an earlier pull request merged. A
+# run whose record could not be written fails `record`, and blocks nothing
+# else.
 on:
   schedule:
-    - cron: "0 5 * * 1" # Mondays at 05:00 UTC
+    # Daily at 05:17 UTC, with one line for each weekday. GitHub delays
+    # scheduled runs most at the start of an hour, and may drop some then.
+    # `earlier` lets one weekday's run go ahead, and reads the day from the
+    # line that fired. Its `if:` names each line again.
+    - cron: "17 5 * * 1"
+    - cron: "17 5 * * 2"
+    - cron: "17 5 * * 3"
+    - cron: "17 5 * * 4"
+    - cron: "17 5 * * 5"
+    - cron: "17 5 * * 6"
+    - cron: "17 5 * * 0"
   workflow_dispatch:
 
 permissions: {} # deny by default; each job requests only the scopes it needs
@@ -45,13 +63,28 @@ jobs:
   earlier:
     name: Read what became of the earlier pull requests (read-only, no agent)
     # A librarian that is not switched on runs nothing at all: `refresh` and
-    # `publish` need this job, so they are skipped with it.
-    if: vars.KNOWLEDGE_LIBRARIAN_ENABLED == 'true'
+    # `publish` need this job, so they are skipped with it. So is a scheduled
+    # run on another weekday than the one KNOWLEDGE_LIBRARIAN_DAY names, and
+    # the run then reads as skipped and does not start a runner. A job's
+    # `if:` cannot take the repository's ID modulo seven, so where the
+    # variable is unset or does not name a weekday, or a cron line not
+    # listed here fired, the job runs and its first step decides.
+    if: >-
+      vars.KNOWLEDGE_LIBRARIAN_ENABLED == 'true' && (github.event_name != 'schedule'
+      || !contains(fromJSON('["1","2","3","4","5","6","7","mon","tue","wed","thu","fri","sat","sun","monday","tuesday","wednesday","thursday","friday","saturday","sunday"]'), vars.KNOWLEDGE_LIBRARIAN_DAY)
+      || ((github.event.schedule != '17 5 * * 1' || contains(fromJSON('["1","mon","monday"]'), vars.KNOWLEDGE_LIBRARIAN_DAY))
+      && (github.event.schedule != '17 5 * * 2' || contains(fromJSON('["2","tue","tuesday"]'), vars.KNOWLEDGE_LIBRARIAN_DAY))
+      && (github.event.schedule != '17 5 * * 3' || contains(fromJSON('["3","wed","wednesday"]'), vars.KNOWLEDGE_LIBRARIAN_DAY))
+      && (github.event.schedule != '17 5 * * 4' || contains(fromJSON('["4","thu","thursday"]'), vars.KNOWLEDGE_LIBRARIAN_DAY))
+      && (github.event.schedule != '17 5 * * 5' || contains(fromJSON('["5","fri","friday"]'), vars.KNOWLEDGE_LIBRARIAN_DAY))
+      && (github.event.schedule != '17 5 * * 6' || contains(fromJSON('["6","sat","saturday"]'), vars.KNOWLEDGE_LIBRARIAN_DAY))
+      && (github.event.schedule != '17 5 * * 0' || contains(fromJSON('["7","sun","sunday"]'), vars.KNOWLEDGE_LIBRARIAN_DAY))))
     runs-on: ${{ (startsWith(vars.KNOWLEDGE_RUNNER, '{') || startsWith(vars.KNOWLEDGE_RUNNER, '[')) && fromJSON(vars.KNOWLEDGE_RUNNER) || vars.KNOWLEDGE_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 10
     permissions:
       pull-requests: read # list this workflow's pull requests and their files
     outputs:
+      due: ${{ steps.turn.outputs.due }}
       open: ${{ steps.read.outputs.open }}
       declined: ${{ steps.read.outputs.declined }}
       record: ${{ steps.read.outputs.record }}
@@ -61,6 +94,61 @@ jobs:
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
+
+      # A scheduled run goes ahead on this repository's weekday alone, and a
+      # run a person starts on any day. The day is KNOWLEDGE_LIBRARIAN_DAY,
+      # Monday to Sunday or 1 to 7, else the repository's numeric ID modulo
+      # seven, which a rename or a transfer keeps. GitHub may start a
+      # scheduled run a day late, and a person may run one again on a later
+      # day, so the day is the one that the cron line which started the run
+      # names, and never the day the clock shows. The job's `if:` makes the
+      # same decision where it can, and this step makes every other.
+      - name: Decide whether today is this repository's day
+        id: turn
+        env:
+          DAY: ${{ vars.KNOWLEDGE_LIBRARIAN_DAY }}
+          EVENT: ${{ github.event_name }}
+          SCHEDULE: ${{ github.event.schedule }}
+        run: |
+          set -euo pipefail
+          how="KNOWLEDGE_LIBRARIAN_DAY sets it"
+          case "$(printf '%s' "$DAY" | tr '[:upper:]' '[:lower:]')" in
+            "") day=$((GITHUB_REPOSITORY_ID % 7 + 1)); how="the repository's ID picks it, and KNOWLEDGE_LIBRARIAN_DAY sets another" ;;
+            1 | mon | monday) day=1 ;;
+            2 | tue | tuesday) day=2 ;;
+            3 | wed | wednesday) day=3 ;;
+            4 | thu | thursday) day=4 ;;
+            5 | fri | friday) day=5 ;;
+            6 | sat | saturday) day=6 ;;
+            7 | sun | sunday) day=7 ;;
+            *)
+              if [ "$EVENT" = schedule ]; then
+                echo "::error::KNOWLEDGE_LIBRARIAN_DAY does not name a weekday. Set it to a day from Monday to Sunday, or a number from 1 (Monday) to 7."
+                exit 1
+              fi
+              echo "::warning::KNOWLEDGE_LIBRARIAN_DAY does not name a weekday, so each scheduled run fails. Set it to a day from Monday to Sunday, or a number from 1 (Monday) to 7. This run goes ahead, since a person started it."
+              day=""
+              ;;
+          esac
+          names=(Monday Tuesday Wednesday Thursday Friday Saturday Sunday)
+          # The last field of the cron line that fired. Cron writes Sunday as 0.
+          today="${SCHEDULE##* }"
+          [ "$today" != 0 ] || today=7
+          if [ "$EVENT" = schedule ]; then
+            case "$today" in
+              [1-7]) ;;
+              *)
+                echo "::error::The cron line that started this run names no one weekday, so the run cannot tell whose day it is. Keep the seven schedule lines as the template has them."
+                exit 1
+                ;;
+            esac
+          fi
+          if [ "$EVENT" != schedule ] || [ "$today" = "$day" ]; then
+            echo "due=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "due=false" >> "$GITHUB_OUTPUT"
+          fi
+          [ -z "$day" ] || echo "knowledge-librarian: a scheduled run goes ahead here on ${names[day - 1]}s ($how)."
 
       # The run record's start time, from the first job of the run.
       - name: Note when the run started
@@ -88,6 +176,7 @@ jobs:
       # is printed.
       - name: Read the pull requests this workflow opened
         id: read
+        if: steps.turn.outputs.due == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -151,10 +240,11 @@ jobs:
   refresh:
     name: Refresh the LOKF bundle (agent, read-only)
     needs: earlier
-    # A scheduled run opens no second pull request beside one that still waits
-    # for review. The default branch is where it was, so the agent would
-    # propose that change again. A run a person starts goes ahead.
-    if: github.event_name != 'schedule' || needs.earlier.outputs.open == ''
+    # A scheduled run goes ahead on this repository's day alone, and opens no
+    # second pull request beside one that still waits for review. The default
+    # branch is where it was, so the agent would propose that change again. A
+    # run a person starts goes ahead.
+    if: needs.earlier.outputs.due == 'true' && (github.event_name != 'schedule' || needs.earlier.outputs.open == '')
     runs-on: ${{ (startsWith(vars.KNOWLEDGE_RUNNER, '{') || startsWith(vars.KNOWLEDGE_RUNNER, '[')) && fromJSON(vars.KNOWLEDGE_RUNNER) || vars.KNOWLEDGE_RUNNER || 'ubuntu-latest' }}
     # The agent sets no time limit of its own, so this stops a run that hangs.
     timeout-minutes: 60
@@ -353,13 +443,19 @@ jobs:
       # stamp, no reader feedback. A run a person starts never skips. In a
       # month's first seven days a scheduled run goes ahead regardless, since
       # the work list never fetches a source given as a URL and names no file
-      # the source map leaves out; so the librarian reads both monthly.
+      # the source map leaves out; so the librarian reads both monthly. On a
+      # domain host, which carries knowledge-federation.yaml, every scheduled
+      # run goes ahead: its member concepts' sources are release URLs, so the
+      # bundle always reads as quiet, and its librarian is the members script,
+      # which must run each week to propose a member that moved.
       # Anything but a clear "quiet" runs the agent: work waiting, no history,
       # or a report script too old to know the command.
       #
       # This step decides, before the agent runs, and the run record reads
       # the same decision. It also keeps the digest of the work list the agent
-      # starts from, which the record names as what the run used.
+      # starts from, which the record names as what the run used. It asks on
+      # every run whether work waits, and tells the agent step, so the wrapper
+      # can warn of any run in which the agent then does not write a patch file.
       - name: Decide whether the agent runs, and digest its work list
         id: before
         if: vars.KNOWLEDGE_LIBRARIAN_ENABLED == 'true'
@@ -369,17 +465,20 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$(date -u +%d)" -le 7 ]; then KNOWLEDGE_SKIP_QUIET=false; fi
+          if [ -f .github/workflows/knowledge-federation.yaml ]; then KNOWLEDGE_SKIP_QUIET=false; fi
           quiet=false
-          if [ "$KNOWLEDGE_SKIP_QUIET" = true ] && [ -f .lokf/scripts/knowledge-report.sh ]; then
+          waiting=false
+          if [ -f .lokf/scripts/knowledge-report.sh ]; then
             rc=0
             verdict="$(bash .lokf/scripts/knowledge-report.sh quiet 2>/dev/null)" || rc=$?
             case "$rc" in
-              0) quiet=true; echo "knowledge-librarian: $verdict - the agent is not run this time" ;;
-              1) echo "knowledge-librarian: $verdict" ;;
+              0) if [ "$KNOWLEDGE_SKIP_QUIET" = true ]; then quiet=true; echo "knowledge-librarian: $verdict - the agent is not run this time"; fi ;;
+              1) waiting=true; echo "knowledge-librarian: $verdict" ;;
               *) echo "knowledge-librarian: knowledge-report.sh could not say whether this run is quiet, so the agent runs" ;;
             esac
           fi
           echo "quiet=$quiet" >> "$GITHUB_OUTPUT"
+          echo "waiting=$waiting" >> "$GITHUB_OUTPUT"
           if [ -f .lokf/scripts/knowledge-report.sh ] && list="$(bash .lokf/scripts/knowledge-report.sh worklist 2>/dev/null)"; then
             echo "work_list=sha256:$(printf '%s\n' "$list" | sha256sum | cut -c1-64)" >> "$GITHUB_OUTPUT"
           fi
@@ -391,6 +490,7 @@ jobs:
           AGENT_CLI: ${{ vars.AGENT_CLI || secrets.AGENT_CLI }}
           AGENT_PROMPT_FLAG: ${{ vars.AGENT_PROMPT_FLAG }}
           KNOWLEDGE_DECLINED: ${{ runner.temp }}/declined.txt
+          KNOWLEDGE_WAITING: ${{ steps.before.outputs.waiting }}
           AGENT_API_KEY: ${{ vars.AGENT_USE_JOB_TOKEN == 'true' && github.token || secrets.AGENT_API_KEY }}
           AGENT_API_KEY_ENV: ${{ vars.AGENT_API_KEY_ENV }}
           KNOWLEDGE_RETRIEVAL: ${{ vars.KNOWLEDGE_RETRIEVAL }}
@@ -576,12 +676,12 @@ jobs:
           else uvx --from rust-just==1.47.0 just lokf-check-refs; fi
         working-directory: .lokf
 
-      # The registrar's gate does not run on the pull request this workflow
-      # opens (see `publish`), so its second half runs here, on what this
-      # job's pen wrote, and the pull request says how it ended beside the
-      # validation. The pen keeps most of the conventions by itself. A
-      # `resource` that names no file and a `revision` that names no commit
-      # are the two only this script finds.
+      # The registrar's gate runs on the pull request this workflow opens only
+      # once a person approves its runs (see `publish`), so its second half
+      # runs here, on what this job's pen wrote, and the pull request says how
+      # it ended beside the validation. The pen keeps most of the conventions
+      # by itself. A `resource` that names no file and a `revision` that names
+      # no commit are the two only this script finds.
       - name: Check the conventions lokf validate cannot see
         id: conventions
         continue-on-error: true
@@ -702,11 +802,11 @@ jobs:
             exit 1
           fi
           # This skill never writes a human: confirmation (see ktl-librarian's
-          # SKILL.md). A pull request opened with GITHUB_TOKEN never fires
-          # knowledge-registrar.yaml's own pull_request-triggered provenance
-          # job, since GitHub does not start pull_request workflows for a pull
-          # request the default token opened. So this is that check's only
-          # backstop for this pull request; see scheduled-task.md.
+          # SKILL.md). knowledge-registrar.yaml's own provenance job runs on
+          # this pull request only once a person approves its runs, since GitHub
+          # holds the pull_request runs of a pull request the default token
+          # opened. So this check comes first, before anyone looks; see
+          # scheduled-task.md.
           if grep -Eq '^\+ *-? *by: *human:' "$RUNNER_TEMP/librarian.patch"; then
             echo "::error::Patch adds a 'by: human:' claim - the scheduled librarian must never author one."
             exit 1
@@ -859,12 +959,18 @@ jobs:
               base,
               title: 'chore(lokf): scheduled librarian refresh of the knowledge bundle',
               body,
+            }).catch((error) => {
+              // GitHub refuses the job's token while the repository setting is off.
+              if (error.status !== 403 || !/not permitted to create or approve pull requests/i.test(error.message)) throw error;
+              core.setFailed(`The pull request could not be opened. Turn on "Allow GitHub Actions to create and approve pull requests" under Settings, Actions, General; the branch ${BRANCH} is pushed.`);
+              return {};
             });
+            if (!pr) return;
             console.log(`Opened PR #${pr.number}: ${pr.html_url}`);
             core.setOutput('number', String(pr.number));
 
-  # The run record. Every run that got past the switch gets one, however the
-  # other jobs ended, so this job waits for them all and runs whether they
+  # The run record. Every run that got past the switch on its day gets one,
+  # however the other jobs ended, so this job waits for them all and runs whether they
   # succeeded, failed, were skipped or were cancelled. It runs no agent and
   # holds a read-only token. What it writes comes from the workflow's own
   # context; from `earlier`, `apply` and `publish`, which ran no agent; and
@@ -879,7 +985,7 @@ jobs:
   record:
     name: Write the run record (read-only, no agent)
     needs: [earlier, refresh, apply, publish]
-    if: always() && needs.earlier.result == 'success'
+    if: always() && needs.earlier.result == 'success' && needs.earlier.outputs.due == 'true'
     runs-on: ${{ (startsWith(vars.KNOWLEDGE_RUNNER, '{') || startsWith(vars.KNOWLEDGE_RUNNER, '[')) && fromJSON(vars.KNOWLEDGE_RUNNER) || vars.KNOWLEDGE_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 15
     permissions:
@@ -967,23 +1073,22 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
-  # Adds the record to the standing pull request of run records. It checks
-  # out nothing and runs no repository code: it reads the one file `record`
-  # uploaded, checks its name and size, and writes it through the API. The
-  # records live on the branch knowledge-run-records, under .lokf/runs/, and
-  # one pull request from it stays open until a person merges or closes it;
-  # the next run then starts the branch again from the default branch. The
-  # branch name does not start with knowledge-librarian/, so `earlier` never
-  # takes that pull request for one of the librarian's.
+  # Commits the record to the branch knowledge-run-records, under
+  # .lokf/runs/, and does not open a pull request. It checks out nothing
+  # and runs no repository code: it reads the one file `record` uploaded,
+  # checks its name and size, and writes it through the API. The first
+  # record starts the branch from the default branch, and a later run does
+  # not reset it, so each record adds a commit to the ones before. The
+  # ruleset "run records", which `ktl gh apply` creates, refuses the
+  # branch's deletion and a force push, and lets this job add a commit.
   keep:
-    name: Add the run record to the records pull request (privileged, no agent)
+    name: Add the run record to its branch (privileged, no agent)
     needs: [earlier, record]
     if: always() && needs.earlier.result == 'success' && needs.record.result == 'success'
     runs-on: ${{ (startsWith(vars.KNOWLEDGE_RUNNER, '{') || startsWith(vars.KNOWLEDGE_RUNNER, '[')) && fromJSON(vars.KNOWLEDGE_RUNNER) || vars.KNOWLEDGE_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 10
     permissions:
-      contents: write # commit the record to the records branch
-      pull-requests: write # open the records pull request
+      contents: write # commit the record to its branch
     steps:
       - name: Harden the runner
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
@@ -996,7 +1101,7 @@ jobs:
           name: librarian-run-record
           path: ${{ runner.temp }}/run-record
 
-      - name: Add the record to its branch and pull request
+      - name: Add the record to its branch
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           RECORD_DIR: ${{ runner.temp }}/run-record
@@ -1021,24 +1126,14 @@ jobs:
             const branch = 'knowledge-run-records';
             const target = `.lokf/runs/${names[0]}`;
             const { owner, repo } = context.repo;
-            const { data: info } = await github.rest.repos.get({ owner, repo });
-            const base = info.default_branch;
-            const pulls = await github.paginate(github.rest.pulls.list, { owner, repo, state: 'open', head: `${owner}:${branch}`, per_page: 100 });
-            const open = pulls.find((p) => p.head.repo && p.head.repo.full_name === `${owner}/${repo}`);
-            const { data: baseRef } = await github.rest.git.getRef({ owner, repo, ref: `heads/${base}` });
-            let exists = true;
+            // The first record starts the branch from the default branch.
             try {
               await github.rest.git.getRef({ owner, repo, ref: `heads/${branch}` });
             } catch (e) {
               if (e.status !== 404) throw e;
-              exists = false;
-            }
-            if (!exists) {
-              await github.rest.git.createRef({ owner, repo, ref: `refs/heads/${branch}`, sha: baseRef.object.sha });
-            } else if (!open) {
-              // The last records pull request was merged or closed, so the
-              // branch starts again from the default branch.
-              await github.rest.git.updateRef({ owner, repo, ref: `heads/${branch}`, sha: baseRef.object.sha, force: true });
+              const { data: info } = await github.rest.repos.get({ owner, repo });
+              const { data: base } = await github.rest.git.getRef({ owner, repo, ref: `heads/${info.default_branch}` });
+              await github.rest.git.createRef({ owner, repo, ref: `refs/heads/${branch}`, sha: base.object.sha });
             }
             // A record is never edited: one already on the branch stays.
             try {
@@ -1056,27 +1151,4 @@ jobs:
               message: `chore(lokf): run record ${names[0].replace(/\.yaml$/, '')}`,
               content: fs.readFileSync(file).toString('base64'),
             });
-            if (open) {
-              console.log(`Added ${target} to #${open.number}`);
-              return;
-            }
-            const body = [
-              '## Run records of the scheduled librarian',
-              '',
-              'Each file under `.lokf/runs/` records one run of `knowledge-librarian.yaml`:',
-              'which skill, model and harness ran, on which commit, which checks ran and',
-              'how the run ended. The workflow wrote each one in a job that runs no agent,',
-              'and checked it against `.lokf/schema/run-record.yaml`.',
-              '',
-              'Merge this pull request when you choose; the next run then opens a new one.',
-              'A record is never edited, and no trust label reads it.',
-            ].join('\n');
-            const { data: pr } = await github.rest.pulls.create({
-              owner,
-              repo,
-              head: branch,
-              base,
-              title: 'chore(lokf): run records of the scheduled librarian',
-              body,
-            });
-            console.log(`Opened PR #${pr.number}: ${pr.html_url}`);
+            console.log(`Added ${target} to the branch ${branch}`);

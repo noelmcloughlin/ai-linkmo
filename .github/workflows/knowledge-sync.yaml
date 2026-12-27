@@ -26,20 +26,26 @@ name: Knowledge sync
 # every case but one: a pull request that proposes that tag and is still
 # open.
 #
-# Three jobs, for least privilege. `earlier` reads the pin, the newest
+# Four jobs, for least privilege. `earlier` reads the pin, the newest
 # release and the state of this workflow's branch and last pull request,
 # with a token that reads the repository and its pull requests. `sync` runs
 # the sync with a read-only token and no git credentials on disk, and hands
-# the change to `publish` as a patch artifact. Both run in the knowledge-sync
-# Environment for one thing: the credential of a private index, the secrets
+# the change on as a patch artifact, with its SHA-256. `lock` checks that
+# patch with the default branch's copy of the script, and has uv resolve its
+# lock again from the index. The three run in the knowledge-sync Environment
+# for one thing: the credential of a private index, the secrets
 # UV_INDEX_KNOWLEDGE_USERNAME and UV_INDEX_KNOWLEDGE_PASSWORD.
 #
-# `publish` puts the patch on with the default branch's copy of the script,
-# which checks its paths and pin, checks the lock against the index, and
-# keeps every workflow as it is here. It writes the pull request's body from
-# that patch, and opens or refreshes the pull request. The pull request's own
-# checks run the synced scripts and site files with a read-only token, as
-# they run on any change here.
+# uv may build a package of the index to read what it needs, which runs that
+# package's code. So the token of `sync` and of `lock` cannot write, and
+# `publish`, which holds one that can, does not run uv or reach an index.
+#
+# `publish` takes the patch `sync` wrote, by its SHA-256, and puts it on
+# with the default branch's copy of the script, which checks its paths and
+# pin again and keeps every workflow as it is here. It writes the pull
+# request's body from that patch, and opens or refreshes the pull request.
+# The pull request's own checks run the synced scripts and site files with a
+# read-only token, as they run on any change here.
 #
 # The workflow changes a release brings are held, not pushed. A workflow on
 # a branch pushed with a token runs on that push, can read every repository
@@ -173,6 +179,7 @@ jobs:
       contents: read # read the repository only; no write token near the release
     outputs:
       changed: ${{ steps.run.outputs.changed }}
+      digest: ${{ steps.run.outputs.digest }}
     steps:
       - name: Harden the runner
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
@@ -227,9 +234,74 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
+  lock:
+    name: Check the patch and its lock against the index (read-only)
+    needs: [earlier, sync]
+    if: needs.sync.outputs.changed == 'true'
+    runs-on: ${{ (startsWith(vars.KNOWLEDGE_RUNNER, '{') || startsWith(vars.KNOWLEDGE_RUNNER, '[')) && fromJSON(vars.KNOWLEDGE_RUNNER) || vars.KNOWLEDGE_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 20
+    # For the index credential alone; see the header.
+    environment:
+      name: knowledge-sync
+      deployment: false
+    permissions:
+      contents: read # read the repository only; uv may build a package of the index here
+    outputs:
+      checked: ${{ steps.check.outputs.checked }}
+    steps:
+      - name: Harden the runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # keep GITHUB_TOKEN off disk while uv reads the index
+
+      - name: Download the patch
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: knowledge-sync-patch
+          path: ${{ runner.temp }}
+
+      # The package index the repository variable KNOWLEDGE_UV_INDEX names, for
+      # a runner that reaches no PyPI. A sync keeps a variable, and writes over
+      # an edit of this file. Unset, uv reads the index the runner's own
+      # environment names.
+      - name: Read the package index the repository names
+        if: vars.KNOWLEDGE_UV_INDEX != ''
+        env:
+          INDEX: ${{ vars.KNOWLEDGE_UV_INDEX }}
+        run: |
+          case "$INDEX" in *[[:space:]]*) echo "::error::KNOWLEDGE_UV_INDEX holds a space or a line break, and a package index is one address."; exit 1 ;; esac
+          echo "UV_DEFAULT_INDEX=$INDEX" >> "$GITHUB_ENV"
+      # A runner that holds uv keeps its own; setup-uv fetches one from github.com.
+      - name: Find uv on the runner
+        id: uv
+        run: if command -v uv >/dev/null 2>&1; then echo "found=true" >> "$GITHUB_OUTPUT"; fi
+      - name: Set up uv
+        if: steps.uv.outputs.found != 'true'
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.12"
+          enable-cache: false
+
+      # The default branch's copy of the sync script makes every check of the
+      # patch `sync` wrote, and has uv resolve the lock again from the index.
+      # Nothing this job writes is kept: `publish` takes its word alone.
+      - name: Check the patch and its lock
+        id: check
+        env:
+          TAG: ${{ needs.earlier.outputs.tag }}
+          SYNC_PATCH_SHA256: ${{ needs.sync.outputs.digest }}
+          UV_INDEX_KNOWLEDGE_USERNAME: ${{ secrets.UV_INDEX_KNOWLEDGE_USERNAME }}
+          UV_INDEX_KNOWLEDGE_PASSWORD: ${{ secrets.UV_INDEX_KNOWLEDGE_PASSWORD }}
+        run: bash .lokf/scripts/knowledge-sync.sh --workflow lock "$TAG"
+
   publish:
     name: Open or refresh the review pull request (privileged)
-    needs: [earlier, sync]
+    needs: [earlier, sync, lock]
     if: needs.sync.outputs.changed == 'true'
     runs-on: ${{ (startsWith(vars.KNOWLEDGE_RUNNER, '{') || startsWith(vars.KNOWLEDGE_RUNNER, '[')) && fromJSON(vars.KNOWLEDGE_RUNNER) || vars.KNOWLEDGE_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 20
@@ -263,38 +335,18 @@ jobs:
           name: knowledge-sync-patch
           path: ${{ runner.temp }}
 
-      # The package index the repository variable KNOWLEDGE_UV_INDEX names, for
-      # a runner that reaches no PyPI. A sync keeps a variable, and writes over
-      # an edit of this file. Unset, uv reads the index the runner's own
-      # environment names.
-      - name: Read the package index the repository names
-        if: vars.KNOWLEDGE_UV_INDEX != ''
-        env:
-          INDEX: ${{ vars.KNOWLEDGE_UV_INDEX }}
-        run: |
-          case "$INDEX" in *[[:space:]]*) echo "::error::KNOWLEDGE_UV_INDEX holds a space or a line break, and a package index is one address."; exit 1 ;; esac
-          echo "UV_DEFAULT_INDEX=$INDEX" >> "$GITHUB_ENV"
-      # A runner that holds uv keeps its own; setup-uv fetches one from github.com.
-      - name: Find uv on the runner
-        id: uv
-        run: if command -v uv >/dev/null 2>&1; then echo "found=true" >> "$GITHUB_OUTPUT"; fi
-      - name: Set up uv
-        if: steps.uv.outputs.found != 'true'
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          python-version: "3.12"
-          enable-cache: false
-
       # The default branch's copy of the sync script puts the patch on. It
-      # checks the paths, takes a pin at this run's tag alone, has uv resolve
-      # the lock again from the index, and holds every workflow change in a
-      # patch of its own. The sync token is not in this step.
+      # takes the patch `sync` wrote alone, by its SHA-256, checks the paths,
+      # takes a pin at this run's tag alone, and holds every workflow change
+      # in a patch of its own. The `lock` job has had uv resolve the lock, so
+      # this job does not install uv or read an index. The sync token is not
+      # in this step.
       - name: Check the patch and apply it
         id: check
         env:
           TAG: ${{ needs.earlier.outputs.tag }}
-          UV_INDEX_KNOWLEDGE_USERNAME: ${{ secrets.UV_INDEX_KNOWLEDGE_USERNAME }}
-          UV_INDEX_KNOWLEDGE_PASSWORD: ${{ secrets.UV_INDEX_KNOWLEDGE_PASSWORD }}
+          SYNC_PATCH_SHA256: ${{ needs.sync.outputs.digest }}
+          SYNC_LOCK_CHECKED: ${{ needs.lock.outputs.checked }}
         run: bash .lokf/scripts/knowledge-sync.sh --workflow apply "$TAG"
 
       - name: Attach the held workflow changes
@@ -308,7 +360,9 @@ jobs:
 
       # The push is leased to the commit the `earlier` job read, so a commit
       # added since is never lost. Without the token the run ends here,
-      # green, with the patches attached and the summary written.
+      # green, with the patches attached and the summary written. The apply
+      # step keeps the default branch's copy of the script in the checkout
+      # and commits the patch's, so this step runs no code the patch wrote.
       - name: Commit, push and open or refresh the pull request
         env:
           TAG: ${{ needs.earlier.outputs.tag }}
