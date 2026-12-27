@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["pyyaml==6.0.3"]
+# dependencies = ["pyyaml==6.0.5"]
 # ///
 # The pen, the librarian's only way to write the bundle. ktl-librarian
 # describes each change as an operation in .lokf/patch.yaml, and this script,
@@ -19,6 +19,8 @@
 #     person wrote, or delete a concept a person confirmed or left a note on;
 #   - refuses a relation the patch adds that names no concept of the bundle,
 #     and the deletion of a concept another still relates to;
+#   - refuses a patch that deletes more than ten concepts, so that a run
+#     which read its sources wrongly removes few, in a change a person reads;
 #   - refuses a patch whose concepts `lokf validate` rejects, with --dry-run
 #     too, when the sidecar's .venv holds the toolkit, and says when it cannot
 #     check them; that check also refuses a `sources[].excerpt` its local file
@@ -60,7 +62,7 @@
 #   question  one open question, in the curator's shape, with this run's actor
 #   resolve   withdraws one open question this run's actor asked; never a person's note
 #   recheck   this run's own `verified` event, replacing its previous one
-#   repin     another `revision` on this run's own records, for the same source; nothing else changes
+#   repin     another `revision` on this run's own records, for the same source, or a first one where they have none; nothing else changes
 #   delete    the concept, its index bullets, and a log line saying why
 #   reindex   both index bullets re-derived from the frontmatter; the concept itself is not touched
 # An operation may carry only the keys it reads, which KEYS below lists.
@@ -126,7 +128,7 @@ CURATOR_ACTOR = "process:ktl-curator"
 DENIED_SET = {"id", "type", "generated", "verified", "revised", "refuted", "status", "stale_after", "timestamp", "by", "at", "revision"}
 DENIED_CREATE = {"generated", "verified", "revised", "refuted", "status", "stale_after", "timestamp", "by", "at", "revision"}
 # Where knowledge-report.sh reads a retired concept's successor, which ktl-curator writes on a person's word.
-SUCCESSOR_KEYS = {"isreplacedby", "relations"}
+SUCCESSOR_KEYS = {"isreplacedby", "superseded_by", "relations"}
 # The keys every concept carries, which `unset` leaves: the index bullets are
 # made of the two.
 KEPT_KEYS = {"title", "description"}
@@ -163,6 +165,7 @@ HANDOFF_LINES, HANDOFF_CHARS = 10, 300
 UMASK = os.umask(0)
 os.umask(UMASK)
 FEEDBACK_ENTRIES = 10  # the reader entries one patch may handle; the rest wait for the next run
+DELETIONS = 10  # the concepts one patch may delete; the rest wait for the next run
 # The characters Unicode calls default ignorable, which a renderer draws as
 # nothing, beyond the format and control characters: variation selectors,
 # which can spell hidden text after a visible character, the Hangul fillers
@@ -263,14 +266,14 @@ ops:
   - op: recheck                  # this run's own verified event, replacing its previous one where it stood
     path: glossary/order.md
 
-  - op: repin                    # another revision on this run's own records, once a rebase, an amend or a squash has replaced the commit; the source is the same, so no day and no text changes
+  - op: repin                    # another revision on this run's own records, once a rebase, an amend or a squash has replaced the commit, or a first one where they have none; the source is the same, so no day and no text changes
     path: glossary/customer.md
     revision: "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"   # the digest of the file as committed, or the full hash of a commit the history of HEAD holds
 
   - op: reindex                  # both index bullets re-derived from the frontmatter; the concept is not written
     path: policies/retention.md
 
-  - op: delete                   # the file and its index bullets; refused when a person confirmed it or left a note on it, or an index names it in a sentence
+  - op: delete                   # the file and its index bullets; refused when a person confirmed it or left a note on it, or an index names it in a sentence; ten to a patch at most
     path: services/legacy-sync.md
     log: "**Removal**: Legacy Sync; `services/legacy-sync/` was deleted in a1b2c3d."
 
@@ -287,7 +290,7 @@ handoff:                         # optional; at most ten lines of 300 characters
 # the deleted concept is stale whatever its slot holds.
 RELATION_FIELDS = (
     "isPartOf", "hasPart", "references", "dependsOn", "derivedFrom", "about", "sameAs",
-    "relatedTo", "definedBy", "source", "measures", "memberOf", "holder", "isReplacedBy",
+    "relatedTo", "definedBy", "source", "measures", "memberOf", "holder", "isReplacedBy", "superseded_by",
 )
 # The fields knowledge-report.sh never reads as a domain vocabulary's own slot.
 NOT_LINKS = {
@@ -392,6 +395,18 @@ def keep_text(loader, node):
 for _kind in ("int", "float", "bool", "timestamp", "null"):
     KeepLoader.add_constructor("tag:yaml.org,2002:" + _kind, keep_text)
 
+# A number as YAML 1.2 writes one. PyYAML reads YAML 1.1, which takes 1e5,
+# 1.5e3 and 0o17 for text, so it would write each back with no quotes.
+YAML12_NUMBER = re.compile(r"[-+]?(\.[0-9]+|[0-9]+(\.[0-9]*)?)([eE][-+]?[0-9]+)?|0o[0-7]+|0x[0-9a-fA-F]+")
+
+
+def keep_quotes(loader, node):
+    """A quoted string that a YAML 1.2 reader would take for a number without its quotes stays quoted (OKF 0.3, section 4), so a value this script was not asked to change keeps its type for lokf. One in a block scalar goes back quoted on one line."""
+    return Quoted(node.value) if node.style in ('"', "'", "|", ">") and YAML12_NUMBER.fullmatch(node.value.strip()) else loader.construct_scalar(node)
+
+
+KeepLoader.add_constructor("tag:yaml.org,2002:str", keep_quotes)
+
 
 def read_yaml(text: str):
     """What `yaml.safe_load` returns for one document, with KeepLoader's text in place of each number, boolean and time."""
@@ -455,7 +470,8 @@ def dump(fm: dict, body: str) -> str:
 def one_line(value, what: str) -> str:
     if not isinstance(value, str) or not value.strip():
         raise Refused(f"{what} must be a non-empty string")
-    return " ".join(value.split())
+    text = " ".join(value.split())
+    return Quoted(text) if isinstance(value, Quoted) else text
 
 
 def shown(text: str) -> str:
@@ -734,6 +750,8 @@ class Bundle:
         self.uncompared: list[str] = []  # repins whose old revision this clone no longer holds
         self.domain: dict | None = None  # the domain vocabulary's classes and their slots, read on first need
         self.shared_confirmed: list[str] = []  # those of them the patch's own log line speaks for
+        self.stamped: set[str] = set()  # concepts whose text this patch writes
+        self.rechecked: set[str] = set()  # concepts this patch records its check of
         self.base_iri = self.read_base_iri()
 
     def read_base_iri(self) -> str:
@@ -822,11 +840,15 @@ class Bundle:
             raise Refused(f"{path}: {key} is a slot of the domain vocabulary, and its value names a human: actor, which only ktl-curator writes")
         return True
 
-    def stamp(self, op: dict) -> dict:
+    def stamp(self, op: dict, was=None) -> dict:
+        """The `generated` this operation writes. A key of the earlier `generated` that this script does not write stays, after the three it does: OKF 0.3 section 4.1 has a producer keep the keys it does not know, inside `generated` too."""
         g = {"by": self.by, "at": self.now}
+        self.stamped.add(op["path"])
         rev = op.get("revision")
         if rev is not None:
             g["revision"] = one_line(rev, f"{op['path']}: revision")
+        if isinstance(was, dict):
+            g.update((k, v) for k, v in was.items() if k not in ("by", "at", "revision"))
         return g
 
     def guard_writable(self, c: Concept, verb: str) -> None:
@@ -847,7 +869,7 @@ class Bundle:
             self.apply_edit(c, edit)
         self.unset_frontmatter(c, op.get("unset", []), sets)
         self.set_frontmatter(c, sets)
-        c.fm["generated"] = self.stamp(op)
+        c.fm["generated"] = self.stamp(op, c.fm.get("generated"))
         c.touched = True
         if c.confirmed_by_person() and path not in self.demoted:
             self.demoted.append(path)
@@ -926,7 +948,7 @@ class Bundle:
         c.fm["type"] = new  # first, so a key of the new class's own passes set
         self.unset_frontmatter(c, op.get("unset", []), sets)
         self.set_frontmatter(c, sets)
-        c.fm["generated"] = self.stamp(op)
+        c.fm["generated"] = self.stamp(op, c.fm.get("generated"))
         c.touched = True
         if c.confirmed_by_person() and path not in self.demoted:
             self.demoted.append(path)
@@ -950,7 +972,7 @@ class Bundle:
         return hashlib.sha256(done.stdout).hexdigest() if done.returncode == 0 else None
 
     def repin(self, op: dict) -> None:
-        """Another `revision` on this run's own records, for a source that is the same. A rebase, an amend or a squash replaces a commit, and a pin on it then names nothing, which rule 6 of knowledge-conventions.sh refuses. The day each record carries stays, and so does the text, so a concept a person confirmed still reads as confirmed. A person's event is never touched.
+        """Another `revision` on this run's own records, for a source that is the same, or a first one on a record that has none. A rebase, an amend or a squash replaces a commit, and a pin on it then names nothing, which rule 6 of knowledge-conventions.sh refuses. A refresh that passed no `revision` leaves a record with none, and this writes one without a day or a text change. The day each record carries stays, and so does the text, so a concept a person confirmed still reads as confirmed. A person's event is never touched.
 
         The new pin is held to what the gates ask of one: a commit is in the history of HEAD and holds the resource, and a digest is that of the file as HEAD holds it. Where the clone still holds the old commit, the source there must equal the source at the new pin, since a source that changed is a `patch` or a `rewrite`, with a day of its own."""
         path = op["path"]
@@ -963,11 +985,11 @@ class Bundle:
         if not rel or SCHEME_RE.match(rel) or rel.startswith(("/", "\\")):
             raise Refused(f"{path}: repin is for a concept whose resource is a file or a folder of the repository; a revision of any other source comes from reading it again, on a patch or a rewrite")
         g = c.fm.get("generated")
-        mine = [e for e in ([g] if isinstance(g, dict) else []) + c.events() if e.get("by") == self.by and e.get("revision") not in (None, "")]
+        mine = [e for e in ([g] if isinstance(g, dict) else []) + c.events() if e.get("by") == self.by]
         if not mine:
-            raise Refused(f"{path}: no record of {self.by} here carries a revision, so there is nothing to repin; a person's event is that person's to change, through ktl-curator")
-        olds = sorted({str(e["revision"]) for e in mine})
-        if olds == [new]:
+            raise Refused(f"{path}: no record of {self.by} here, so there is nothing to pin; a person's event is that person's to change, through ktl-curator")
+        olds = sorted({str(e["revision"]) for e in mine if e.get("revision") not in (None, "")})
+        if all(str(e.get("revision") or "") == new for e in mine):
             raise Refused(f"{path}: the revision is {new} already, so repin changes nothing")
         top = resource_root(self.root / ".lokf")
         if self.git(top, "rev-parse", "--is-inside-work-tree") != "true":
@@ -1090,7 +1112,7 @@ class Bundle:
         c.body = new
         self.unset_frontmatter(c, op.get("unset", []), op.get("set", {}))
         self.set_frontmatter(c, op.get("set", {}))
-        c.fm["generated"] = self.stamp(op)
+        c.fm["generated"] = self.stamp(op, c.fm.get("generated"))
         c.touched = True
         if c.confirmed_by_person() and path not in self.demoted:
             self.demoted.append(path)
@@ -1147,12 +1169,14 @@ class Bundle:
         self.log(op, None, None, label="Resolved")
 
     def recheck(self, op: dict) -> None:
-        """This run's own event replaces its previous one where it stood, so a person's events keep their place."""
+        """This run's own event replaces its previous one where it stood, so a person's events keep their place. A key of that event which this script does not write stays, as in `stamp`."""
         c = self.concept(op["path"], must_exist=True)
+        self.rechecked.add(op["path"])
         events = c.events()
         mine = [k for k, e in enumerate(events) if e.get("by") == self.by]
         event = {"by": self.by, "at": self.now}
         if mine:
+            event.update((k, v) for k, v in events[mine[0]].items() if k not in ("by", "at", "revision"))
             events[mine[0]] = event
             for k in reversed(mine[1:]):
                 del events[k]
@@ -1220,7 +1244,7 @@ class Bundle:
         before, after, standing = {}, {}, {}
         for file in sorted(self.knowledge.rglob("*.md")):
             path = file.relative_to(self.knowledge).as_posix()
-            if file.name in NOT_CONCEPTS or path == ROOT_MAP or ".obsidian" in path.split("/"):
+            if file.name in NOT_CONCEPTS or path == ROOT_MAP or hidden(path):
                 continue
             try:
                 split = split_frontmatter(file.read_text(encoding="utf-8"))
@@ -1251,57 +1275,31 @@ class Bundle:
         return findings
 
     def source_findings(self) -> list:
-        """Rule 16 across the bundle, for the `sources` entries this patch adds or changes: one id names one resource and one excerpt.
+        """Rule 16 within each concept this patch writes: one `sources` id names one resource and at most one excerpt.
 
-        A clash the patch did not make is left to the gate.
+        lokf names a source's node `<concept IRI>#<id>`, so an id is local
+        to its concept, and two concepts may give one id to different
+        sources. A clash the patch did not make is left to the gate.
         """
-        def entries(fm) -> set:
+        def entries(fm) -> list:
             found = fm.get("sources") if isinstance(fm, dict) else None
             found = [found] if isinstance(found, dict) else found if isinstance(found, list) else []
-            return {(str(e["id"]), material(e.get("resource")), e.get("excerpt") if isinstance(e.get("excerpt"), str) else None)
-                    for e in found if isinstance(e, dict) and e.get("id") is not None}
+            return [(str(e["id"]), material(e.get("resource")), e.get("excerpt") if isinstance(e.get("excerpt"), str) else None)
+                    for e in found if isinstance(e, dict) and e.get("id") is not None]
 
-        added = {path: entries(c.fm) - entries(getattr(c, "fm_read", {})) for path, c in self.concepts.items() if c.touched and not c.deleted}
-        added = {path: found for path, found in added.items() if found}
-        if not added:
-            return []
-        uses: dict = {}
-        for path, fm in self.standing().items():
-            for label, resource, excerpt in entries(fm):
-                uses.setdefault(label, []).append((path, resource, excerpt))
         findings = []
-        for path, found in sorted(added.items()):
-            for label, resource, excerpt in sorted(found, key=str):
-                for other, theirs, quoted in sorted(uses.get(label, []), key=str):
-                    if other == path:
-                        continue
-                    if theirs != resource:
-                        findings.append(f"{path}: sources id {label} names {resource} here and {theirs} in {other}; one id names one resource across the bundle, so give this entry an id of its own and use it in the footnote")
-                    elif excerpt is not None and quoted is not None and quoted != excerpt:
-                        findings.append(f"{path}: sources id {label} quotes another passage in {other}; one id is one source node across the bundle, which holds one excerpt, so give this entry an id named after its passage and use it in the footnote")
-                    else:
-                        continue
-                    break
-        return findings
-
-    def standing(self) -> dict:
-        """Each concept's frontmatter as the bundle would hold it after this patch, by path."""
-        standing = {}
-        for file in sorted(self.knowledge.rglob("*.md")):
-            path = file.relative_to(self.knowledge).as_posix()
-            if path in self.concepts or file.name in NOT_CONCEPTS or path == ROOT_MAP or ".obsidian" in path.split("/"):
+        for path, c in sorted(self.concepts.items()):
+            if not c.touched or c.deleted:
                 continue
-            try:
-                split = split_frontmatter(file.read_text(encoding="utf-8"))
-                fm = read_yaml(split[0]) if split else None
-            except (OSError, UnicodeDecodeError, yaml.YAMLError):
-                continue  # a concept this script cannot read is refused when an operation names it
-            if isinstance(fm, dict):
-                standing[path] = fm
-        for path, c in self.concepts.items():
-            if not c.deleted:
-                standing[path] = c.fm
-        return standing
+            now, before = entries(c.fm), set(entries(getattr(c, "fm_read", {})))
+            for label in sorted({entry[0] for entry in now if entry not in before}):
+                resources = list(dict.fromkeys(str(resource) for name, resource, _ in now if name == label))
+                excerpts = list(dict.fromkeys(excerpt for name, _, excerpt in now if name == label and excerpt is not None))
+                if len(resources) > 1:
+                    findings.append(f"{path}: sources id {label} names {resources[0]} and {resources[1]}; one id names one resource in a concept, so give each resource an id of its own and use it in the footnotes")
+                elif len(excerpts) > 1:
+                    findings.append(f"{path}: sources id {label} quotes more than one passage; one id is one source node, which holds one excerpt, so give each other passage an id named after it")
+        return findings
 
     # ---- index, log, feedback -------------------------------------------
     def index_text(self, file: Path, default: str) -> str:
@@ -1412,7 +1410,7 @@ class Bundle:
         """Whether another index.md, as this patch leaves it, links to the folder or its index.md."""
         others = set(self.knowledge.rglob("index.md")) | set(self.indexes)
         for other in sorted(others):
-            if other == folder_index or ".obsidian" in other.relative_to(self.knowledge).parts:
+            if other == folder_index or hidden(other.relative_to(self.knowledge).as_posix()):
                 continue
             text = self.indexes.get(other)
             if text is None:
@@ -1596,6 +1594,11 @@ class Bundle:
         if not text.endswith("\n\n") and not text.rstrip("\n").split("\n")[-1].startswith("- "):
             text += "\n"  # a file that holds only its heading and paragraph
         return text + "\n".join(self.ledger_lines) + "\n"
+
+
+def hidden(path: str) -> bool:
+    """Whether a name on a bundle path starts with a dot: OKF 0.3 leaves it out of the bundle."""
+    return any(part.startswith(".") for part in path.split("/"))
 
 
 def check_path(path) -> str:
@@ -1872,6 +1875,18 @@ def main(argv: list[str]) -> int:
                 findings.append(f"op {n}: {exc}")
             except (OSError, UnicodeDecodeError) as exc:
                 findings.append(f"op {n}: {exc}")
+        # A check counts when a later run makes it. One made in the run that
+        # wrote the text would put a concept on the rung "checked by
+        # automation only" with nothing read twice, and OKF's own guidance has
+        # an agent leave what it generated in a run without a `verified` event.
+        for path in sorted(bundle.stamped & bundle.rechecked):
+            findings.append(f"{path}: recheck is refused beside an operation of the same patch that writes the concept; a later run checks what this one wrote")
+        # A run that read its sources wrongly finds most of them gone. The
+        # limit keeps what such a run removes small, and in a change a person
+        # reads before it is merged.
+        gone = sum(1 for path, c in bundle.concepts.items() if c.touched and c.deleted and (bundle.knowledge / path).is_file())
+        if gone > DELETIONS:
+            findings.append(f"this patch deletes {gone} concepts, and one patch deletes at most {DELETIONS}; delete the {DELETIONS} you are surest of and say in the hand-off how many remain, for the next run")
         # Each refusal above guards one way in. This compares a person's
         # record in each concept before and after, so it also refuses a body
         # that brings its own `## Open questions` section, a note spelt with

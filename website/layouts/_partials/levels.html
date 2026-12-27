@@ -25,7 +25,8 @@
 {{- range $cc := $all.id -}}
   {{- $c := $cc.page.Params.concept -}}
   {{- $label := $c.audience -}}
-  {{- range $c.tags }}{{ with findRESubmatch `^audience-(\d+)-(\d+)$` . 1 }}{{ $label = printf "For readers aged %s to %s" (index . 0 1) (index . 0 2) }}{{ end }}{{ end -}}
+  {{- $tags := $c.tags | default slice }}{{ if not (reflect.IsSlice $tags) }}{{ $tags = slice $tags }}{{ end -}}
+  {{- range $tags }}{{ with findRESubmatch `^audience-(\d+)-(\d+)$` (string .) 1 }}{{ $label = printf "For readers aged %s to %s" (index . 0 1) (index . 0 2) }}{{ end }}{{ end -}}
   {{- $from := $c.derivedFrom | default slice -}}
   {{- if and $label (eq (len $from) 1) -}}
     {{- with index $all.iri (index $from 0) }}{{ $s.Add "pairs" (slice (dict "full" .page "page" $cc.page "label" $label)) }}{{ end -}}

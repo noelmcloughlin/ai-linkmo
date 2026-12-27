@@ -1,0 +1,15 @@
+{{- /*
+  An event's time in UTC, to the millionth of a second, as
+  knowledge-report.sh reads it: a day, or a day and a time with Z or an
+  offset in hours and minutes, each one the calendar has. Any other value
+  reads as no time, "", and an event whose time does not read is never the
+  latest.
+*/ -}}
+{{- $at := string . -}}
+{{- if findRE `^\d{4}-\d{2}-\d{2}$` $at }}{{ $at = printf "%sT00:00:00Z" $at }}{{ end -}}
+{{- $time := "" -}}
+{{- if findRE `^\d{4}-\d{2}-\d{2}[Tt]([01]\d|2[0-3]):[0-5]\d:[0-5]\d(\.\d+)?([Zz]|[+-]([01]\d|2[0-3]):[0-5]\d)$` $at -}}
+  {{- with try (time.AsTime (upper $at)) }}{{ with .Value }}{{ $time = .UTC.Format "2006-01-02T15:04:05.000000Z" }}{{ end }}{{ end -}}
+{{- end -}}
+{{- if hasPrefix $time "0000" }}{{ $time = "" }}{{ end -}}
+{{- return $time -}}

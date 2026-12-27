@@ -33,6 +33,28 @@ function applyPrefs() {
 }
 applyPrefs();
 
+// A page of the exhibit's own folder, the folder of the frame's first page: its full address, or null for any other.
+const exhibitPage = (first, place) => {
+  const url = URL.canParse(place, first) ? new URL(place, first) : null;
+  return url?.origin === first.origin && url.pathname.startsWith(first.pathname) ? url.href : null;
+};
+// The exhibit's frame starts on its first page as the parser meets it. A link that names another page sends the frame there at once,
+// before the first page loads, so the tool starts once. A link of the page itself, the skip link's or the menu's, names an element
+// of the page and no page of the exhibit.
+let exhibitSent = false;
+if (location.hash && /\/exhibit\/(index\.html)?$/.test(location.pathname)) {
+  const watch = new MutationObserver(() => {
+    const frame = document.querySelector(".exhibit__frame");
+    if (!frame) return;
+    watch.disconnect();
+    const place = location.hash.slice(1);
+    const page = document.getElementById(place) ? null : exhibitPage(new URL(frame.getAttribute("src"), location), place);
+    if (page) (frame.contentWindow.location.replace(page), (exhibitSent = true));
+  });
+  watch.observe(root, { childList: true, subtree: true });
+  addEventListener("DOMContentLoaded", () => watch.disconnect());
+}
+
 addEventListener("DOMContentLoaded", () => {
   const menu = document.getElementById("prefs");
   document.getElementById("prefs-open").hidden = false;
@@ -69,33 +91,60 @@ addEventListener("DOMContentLoaded", () => {
   const [frame] = document.querySelectorAll(".exhibit__frame");
   if (frame) {
     const first = new URL(frame.getAttribute("src"), location);
-    const inside = (place) => {
-      const url = URL.canParse(place, first) ? new URL(place, first) : null;
-      return url?.origin === first.origin && url.pathname.startsWith(first.pathname) ? url.href : null;
-    };
+    const inside = (place) => exhibitPage(first, place);
+    // The browser's own page for an address the frame is refused belongs to no origin, and reading its address throws.
+    const at = () => { try { return frame.contentWindow.location.href; } catch { return "about:blank"; } };
+    // A link of this page itself, the skip link's or the menu's, names an element of the page and no page of the exhibit.
     const open = () => {
-      const page = inside(location.hash.slice(1));
-      if (page && page !== frame.contentWindow.location.href) frame.contentWindow.location.replace(page);
+      const place = location.hash.slice(1);
+      const page = document.getElementById(place) ? null : inside(place);
+      if (!page || page === at()) return false;
+      frame.contentWindow.location.replace(page);
+      return true;
     };
     const keep = () => {
-      const page = inside(frame.contentWindow.location.href);
+      const page = inside(at());
       if (!page) return;
       const place = page.slice(first.href.length);
       if (place !== location.hash.slice(1)) history.replaceState(null, "", place ? `#${place}` : location.pathname + location.search);
       document.querySelector(".exhibit__bar a").href = page;
     };
-    // Each page the frame loads is a new window to listen to. An app moves with no load, and a link that leaves the exhibit takes the whole window.
+    // Each page the frame loads is a new window to listen to. An app moves with no load. A move that leaves the exhibit, by a link
+    // or by a script, takes the whole window, since the frame may show the exhibit's pages alone: the Navigation API's navigate event
+    // catches each, and a link's target does so where a browser has no such API. A form sent to another site and a download are left
+    // to the browser.
+    // The Display menu's Light or Dark reaches a page of the exhibit that offers both schemes, as its own color-scheme, which its
+    // system colours and CSS's light-dark() follow. Its prefers-color-scheme still reads the system, since a browser does not pass a
+    // frame's scheme to it, and a page that offers one scheme, or does not say, is left as it is.
+    let offers = false, own = "";
+    const scheme = () => {
+      if (offers && inside(at())) frame.contentDocument.documentElement.style.colorScheme = prefs.theme === "auto" ? own : prefs.theme;
+    };
+    document.addEventListener("displaychange", scheme);
+    // A page that was complete when this ran may still tell of its load after, and a page is listened to once: a second
+    // reading would take the scheme set here for the page's own.
+    let followed = null;
     const follow = () => {
       const view = frame.contentWindow;
+      if (!inside(at()) || view.document === followed) return;
+      followed = view.document;
+      const html = view.document.documentElement;
+      const declared = view.getComputedStyle(html).colorScheme;
+      [offers, own] = [/\blight\b/.test(declared) && /\bdark\b/.test(declared), html.style.colorScheme];
+      scheme();
       keep();
       (view.navigation ?? view).addEventListener(view.navigation ? "currententrychange" : "hashchange", keep);
+      view.navigation?.addEventListener("navigate", (event) => {
+        const to = event.destination.url;
+        if (event.cancelable && !event.formData && event.downloadRequest == null && /^https?:/.test(to) && !inside(to)) (event.preventDefault(), (location.href = to));
+      });
       view.document.addEventListener("click", (event) => {
         const link = event.target.closest?.("a[href]");
         if (link && !link.target && /^https?:$/.test(link.protocol) && !inside(link.href)) link.target = "_top";
       }, true);
     };
-    if (location.hash) open();
-    else if (frame.contentDocument?.readyState === "complete") follow();
+    // A frame that loaded before this ran, the page it was sent to among them, tells of no load.
+    if (!(location.hash && !exhibitSent && open()) && frame.contentDocument?.readyState === "complete") follow();
     frame.addEventListener("load", follow);
     addEventListener("hashchange", open);
   }
@@ -106,9 +155,13 @@ addEventListener("DOMContentLoaded", () => {
   const links = [...document.querySelectorAll("#nav a")].filter((a) => !a.hash);
   const here = [location.pathname, new URL(document.getElementById("main").dataset.retells ?? "", location).pathname];
   const current = here.find((path) => links.some((link) => link.pathname === path));
+  // The navigation scrolls to the line by itself: scrollIntoView would move the browser's starting point for Tab to that line, so
+  // the first Tab stop would be the line after it and not Skip to content.
+  const nav = document.getElementById("nav");
   for (const a of links.filter((a) => a.pathname === current)) {
     a.setAttribute("aria-current", current === location.pathname ? "page" : "true");
-    a.scrollIntoView({ block: "nearest" });
+    const [line, box] = [a.getBoundingClientRect(), nav.getBoundingClientRect()];
+    nav.scrollTop += Math.max(0, line.bottom - box.bottom) - Math.max(0, box.top - line.top);
   }
 
   // A table wider than its page scrolls sideways. While it does, it takes the keyboard's focus, so the arrow keys scroll it.
