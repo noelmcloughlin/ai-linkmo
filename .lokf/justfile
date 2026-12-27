@@ -46,19 +46,21 @@ lokf-serve:
 # outside base_iri alone, since `source` and `definedBy` take an external
 # resource. --check-excerpts finds each
 # `sources[].excerpt` in its local file, and counts an excerpt on a URL
-# without fetching it. --shacl checks the projected graph against LOKF's
+# without fetching it. --check-ids fails two files that declare one IRI,
+# such as a sync client's conflict copy, which merge into one subject in the
+# graph. --shacl checks the projected graph against LOKF's
 # SHACL shapes, such as a relation's target class and one excerpt per source
 # node. It runs where uv.lock holds pyshacl, so a broken install fails
 # rather than skipping the shapes; without it the recipe says so.
 #
-# Audit: every typed-relation target must resolve to a concept, every local excerpt must match its file, and the graph must keep LOKF's shapes
+# Audit: every typed-relation target must resolve to a concept, every local excerpt must match its file, one file declares each IRI, and the graph must keep LOKF's shapes
 lokf-check-refs:
     @grep -qx 'name = "pyshacl"' uv.lock 2>/dev/null || echo "SHACL shapes not checked: give lokf the shacl extra in pyproject.toml, then run uv lock"
-    uv run lokf validate {{ _schema }} --check-refs --check-excerpts $(grep -qx 'name = "pyshacl"' uv.lock 2>/dev/null && echo --shacl) {{ bundle }}
+    uv run lokf validate {{ _schema }} --check-refs --check-excerpts --check-ids $(grep -qx 'name = "pyshacl"' uv.lock 2>/dev/null && echo --shacl) {{ bundle }}
 
-# The scheduled librarian writes one run record a run into runs/, through a
-# pull request of its own. A record is not a concept, so the recipes above
-# leave it alone.
+# The scheduled librarian keeps one run record a run in runs/ on the branch
+# knowledge-run-records, and does not open a pull request for it. A record
+# is not a concept, so the recipes above leave it alone.
 #
 # Check each run record in runs/ against schema/run-record.yaml
 lokf-check-runs:

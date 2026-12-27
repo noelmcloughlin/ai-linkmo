@@ -18,7 +18,8 @@ footnote's or highlighted code's class. So a repository file cannot draw a
 trust label, name itself in a search filter or word a link's preview.
 
 The page's Content-Security-Policy stays as a second guard, and the script
-needs only the Python standard library.
+needs only the Python standard library. The exhibit's own pages are not read:
+Hugo did not write them, so none holds the mark.
 
 Exits 1 when a page holds a mark with no end, as it does when an unclosed
 comment or script swallowed the rest of the page, or when no page holds a
@@ -169,6 +170,8 @@ def main(site: Path, mark: str) -> int:
     region = re.compile(rf"{re.escape(start)}(.*?){re.escape(end)}", re.S)
     failed, regions = [], 0
     for path in sorted(site.rglob("*.html")):
+        if path.relative_to(site).parts[:2] == ("exhibit", "pages"):
+            continue
         text = path.read_text(encoding="utf-8")
         if mark not in text:
             continue

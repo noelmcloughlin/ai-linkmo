@@ -13,8 +13,15 @@
 {{- $repo := site.Params.repo -}}
 {{- $ref := site.Params.ref | default site.Params.branch -}}
 {{- $type := partial "slot-name.html" ($c.type | default "Concept") -}}
-{{- $checks := $c.verified | default slice -}}
-{{- if reflect.IsMap $checks }}{{ $checks = slice $checks }}{{ end -}}
+{{- /* OKF reads a lone mapping as a list of one. An entry with no `at`, or whose `by` is no actor, is no event, as the report script reads it. */ -}}
+{{- $listed := $c.verified | default slice -}}
+{{- if reflect.IsMap $listed }}{{ $listed = slice $listed }}{{ end -}}
+{{- $checks := slice -}}
+{{- if reflect.IsSlice $listed }}{{ range $listed }}{{ if and (reflect.IsMap .) .at (findRE `^([^\s:/]+:\S+|[^\s/]+/[^\s/]+)$` (string .by)) }}{{ $checks = $checks | append . }}{{ end }}{{ end }}{{ end -}}
+{{- /* The last check is the one with the latest time, the first in the file where two share it, as the report script takes it. */ -}}
+{{- $latest := dict -}}
+{{- $when := "" -}}
+{{- range $checks }}{{ $time := partial "event-time.html" .at }}{{ if gt $time $when }}{{ $when = $time }}{{ $latest = . }}{{ end }}{{ end -}}
 <section class="card card--{{ $t.tone }}" aria-label="The concept's record">
   {{- /* A genre that only repeats the type is filed for search and not shown twice. */}}
   {{- $same := and $c.genre (eq (lower $c.genre) (lower $type)) }}
@@ -22,7 +29,9 @@
     <span>
       <span class="chip chip--type" data-pagefind-filter="Type">{{ $type }}</span>
       {{- if not $same }}{{ with $c.genre }} <span class="chip" data-pagefind-filter="Genre">{{ . }}</span>{{ end }}{{ end }}
-      {{- range $c.tags }} <span class="chip">{{ . }}</span>{{ end }}
+      {{- /* One tag written as plain text is a list of one tag. */}}
+      {{- $tags := $c.tags | default slice }}{{ if not (reflect.IsSlice $tags) }}{{ $tags = slice $tags }}{{ end }}
+      {{- range $tags }} <span class="chip">{{ . }}</span>{{ end }}
     </span>
     <code class="card__call" translate="no">{{ $id }}</code>
   </header>
@@ -30,8 +39,8 @@
     <p class="label label--{{ $t.tone }}" data-pagefind-filter="Trust:{{ $t.words }}">{{ $t.rung | strings.FirstUpper }}</p>
     {{- with $t.also }}<p class="card__also">{{ . }}</p>{{ end }}
     <p class="muted">
-      {{- with $c.generated }}Written {{ substr .at 0 10 }} by {{ partial "actor.html" .by }}. {{ end }}
-      {{- with last 1 $checks }}{{ with index . 0 }}Last checked {{ substr .at 0 10 }} by {{ partial "actor.html" .by }}.{{ end }}{{ end -}}
+      {{- with $c.generated }}{{ if and (reflect.IsMap .) .by .at }}Written {{ substr .at 0 10 }} by {{ partial "actor.html" .by }}. {{ end }}{{ end }}
+      {{- with $latest }}Last checked {{ substr .at 0 10 }} by {{ partial "actor.html" .by }}.{{ end -}}
     </p>
   </div>
   {{- with $c.definition }}
@@ -43,11 +52,12 @@
       <dt>Checks</dt>
       <dd>
         {{- with $checks }}<ul class="card__checks">
-          {{- range . }}<li><span class="dot dot--{{ cond (hasPrefix (string .by) "human:") "person" "automation" }}"></span>{{ substr .at 0 10 }} by {{ partial "actor.html" .by }}{{ with .revision }} at <code>{{ substr . 0 7 }}</code>{{ end }}{{ with .note }}: {{ . }}{{ end }}</li>{{ end -}}
+          {{- range . }}<li><span class="dot dot--{{ cond (findRE `^human:\S+$` (string .by) | len | lt 0) "person" "automation" }}"></span>{{ substr .at 0 10 }} by {{ partial "actor.html" .by }}{{ with .revision }} at <code>{{ substr . 0 7 }}</code>{{ end }}{{ with .note }}: {{ . }}{{ end }}</li>{{ end -}}
         </ul>{{ else }}none recorded{{ end -}}
       </dd>
       {{- with $c.stale_after }}<dt>Review by</dt><dd>{{ . }}</dd>{{ end }}
       {{- $sources := $c.sources | default (cond (eq $c.resource nil) slice (slice $c.resource)) }}
+      {{- if not (reflect.IsSlice $sources) }}{{ $sources = slice $sources }}{{ end }}
       {{- with $sources }}
       <dt>Sources</dt>
       <dd><ul>
