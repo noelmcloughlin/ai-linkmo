@@ -127,7 +127,21 @@ jobs:
         with:
           globs: '**/*.md'
           config: .markdownlint-cli2.jsonc
+      # lychee retries a timeout or a 429, never a 503 or a failed connection.
+      # A failed first pass waits a minute and checks every link again; only
+      # the second pass fails the job, so a dead link still does.
       - name: Check links
+        id: links
+        uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
+        with:
+          args: --no-progress "**/*.md"
+          fail: false
+          jobSummary: false
+      - name: Wait before checking the links again
+        if: steps.links.outputs.exit_code != '0'
+        run: sleep 60
+      - name: Check links again
+        if: steps.links.outputs.exit_code != '0'
         uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
         with:
           args: --no-progress "**/*.md"
