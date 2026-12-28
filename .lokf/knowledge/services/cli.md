@@ -19,7 +19,7 @@ references:
   - https://noelmcloughlin.github.io/ai-linkmo/knowledge/references/ai-risk-ontology
 verified:
   - by: process:ktl-librarian
-    at: "2026-11-23T15:55:02Z"
+    at: "2026-12-28T14:31:57Z"
 sources:
   - resource: ai
   - resource: .github/workflows/cli-tests.yml
