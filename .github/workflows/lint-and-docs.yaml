@@ -137,15 +137,32 @@ jobs:
           args: --no-progress "**/*.md"
           fail: false
           jobSummary: false
+          output: ${{ runner.temp }}/links.md
       - name: Wait before checking the links again
         if: steps.links.outputs.exit_code != '0'
         run: sleep 60
       - name: Check links again
+        id: again
         if: steps.links.outputs.exit_code != '0'
         uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
         with:
           args: --no-progress "**/*.md"
-          fail: true
+          format: json
+          output: ${{ runner.temp }}/links.json
+          fail: false
+      # raw.githubusercontent.com answers 404 when a file is gone, so its 503
+      # says nothing about the link. A link that still meets one is a warning.
+      # Any other failure fails the job.
+      - name: Fail on a broken link
+        if: steps.links.outputs.exit_code != '0' && steps.again.outputs.exit_code != '0'
+        env:
+          REPORT: ${{ runner.temp }}/links.json
+        run: |
+          jq -r '[(.error_map, .timeout_map) | to_entries[] | .key as $file | .value[]
+            | "- \(.url) in \($file): \(.status.text)"] | unique[]' "$REPORT" | tee -a "$GITHUB_STEP_SUMMARY"
+          jq -e '[(.error_map, .timeout_map)[][]] | length > 0 and all(.status.code == 503
+            and (.url | startswith("https://raw.githubusercontent.com/")))' "$REPORT" > /dev/null
+          echo "::warning::raw.githubusercontent.com answered 503 for the links in the run's summary, so they were not checked."
       - name: codespell
         uses: codespell-project/actions-codespell@e3258cca84ce02b0bb36a3d41f2c18f719a0cc1a # v2.4.3
         with:
