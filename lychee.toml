@@ -43,3 +43,10 @@ exclude_path = [
   # site is served; website/'s own link check covers them (ktl-website Step 2).
   "(^|/)website/(dist|generated|resources|\\.venv)/",
 ]
+
+# raw.githubusercontent.com, where the remap above sends every file link,
+# answers a burst of requests with 503 too, and lychee never retries a 503.
+# Pace the requests to it; a file that is gone still fails with 404.
+[hosts."raw.githubusercontent.com"]
+concurrency = 2
+request_interval = "250ms"
