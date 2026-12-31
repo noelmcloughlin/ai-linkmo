@@ -6,6 +6,8 @@ The `v0.1.0` tag is a baseline, not a release: it marks where versioning starts,
 
 ## [Unreleased]
 
+## [0.7.11] - 2026-12-31
+
 ### Fixed
 
 - **LinkML stays at 1.12.2 on Python 3.11 and 3.12, where the docutils update had moved it back to 1.9.1.**
