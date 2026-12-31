@@ -1,7 +1,7 @@
 {
   "name": "release-tools",
   "private": true,
-  "description": "The release job's tools, which .github/workflows/semantic-release.yml installs from package-lock.json with npm ci. Not a dependency of the project.",
+  "description": "The release job's tools, which .github/workflows/semantic-release.yml installs from package-lock.json with npm ci. Not a dependency of the project. The override leaves out semantic-release's npm plugin, which .releaserc.json does not use: the npm it brings carries its own copy of tar, which no override can update.",
   "devDependencies": {
     "@semantic-release/commit-analyzer": "14.0.0",
     "@semantic-release/exec": "8.0.1",
@@ -9,5 +9,8 @@
     "@semantic-release/github": "13.0.2",
     "conventional-changelog-conventionalcommits": "10.4.1",
     "semantic-release": "26.0.3"
+  },
+  "overrides": {
+    "@semantic-release/npm": "npm:@semantic-release/error@4.0.0"
   }
 }
