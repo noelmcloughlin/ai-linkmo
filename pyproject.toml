@@ -39,6 +39,12 @@ browse = [
 ]
 
 # The linkmo project is a workspace member, installed editable into this environment.
+[tool.uv]
+# Sphinx, which linkml installs, asks for docutils below 0.23 on Python 3.11
+# and 3.12, so uv falls back to linkml 1.9.1 there. docutils 0.23.1 fixes two
+# security faults. Drop this line when linkml no longer installs Sphinx.
+override-dependencies = ["docutils>=0.23.1"]
+
 [tool.uv.workspace]
 members = ["ai-risk-ontology-linkmo"]
 
