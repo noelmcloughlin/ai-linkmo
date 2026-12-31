@@ -7,7 +7,7 @@ description: "The librarian's scrape map: every repository location and external
 resource: https://github.com/noelmcloughlin/ai-linkmo
 generated:
   by: process:ktl-librarian
-  at: "2026-10-27T17:57:49Z"
+  at: "2026-12-28T14:31:57Z"
 verified:
   - by: process:ktl-librarian
     at: "2026-10-18T00:17:24Z"
@@ -50,6 +50,7 @@ These are not knowledge sources, and are left out on purpose:
 - The `.lokf/` sidecar itself, including its automation workflows (`.github/workflows/knowledge-*.yaml`) and the sync's pull request template (`.github/PULL_REQUEST_TEMPLATE/knowledge-sync.md`).
 - The bundle's website under `website/`, which ktl-website builds from this bundle and the docs.
 - Repository plumbing with no claim of its own: `justfile`, whose recipes the rows above name, `uv.lock`, `LICENSE`, `.editorconfig`, `.gitignore`, `.markdownlint-cli2.jsonc`, `lychee.toml`, `.releaserc.json`, `.github/scripts/`, `.github/dependabot.yml`, `.github/ISSUE_TEMPLATE/`, `.github/pull_request_template.md` and `.github/workflows/lint-and-docs.yaml`. That workflow, added 2026-10-26 (#123), lints shell scripts, workflow files and prose rather than stating a fact.
+- `.github/workflows/codeql.yml` and `.github/workflows/scorecard.yml`, both added 2026-11-15 by the sidecar sync (#164), and `.github/workflows/semantic-release.yml`, added 2026-09-13: supply-chain security scanning and release automation, not product knowledge. `.release/` (`package.json`, `package-lock.json`) is the same release tooling, moved out of `.github/` on 2026-11-15 (#170).
 - `llms.txt`, which tells an agent to read this bundle first.
 
 Also excluded, decided 2026-10-14:

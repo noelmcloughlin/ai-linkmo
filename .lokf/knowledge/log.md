@@ -1,5 +1,10 @@
 # Change Log
 
+## 2026-12-28
+
+* **Changed**: DuckDB record store says one collection per class that has rows, not per concrete class, as `scripts/validate_store.py`'s docstring now says since ai-atlas-nexus 2.0 (#224): a concrete class with no rows of its own gets no collection.
+* **Changed**: the source map's exclusions name `.github/workflows/codeql.yml`, `.github/workflows/scorecard.yml`, `.github/workflows/semantic-release.yml` and `.release/`, which the coverage sweep found tracked but unnamed by any row or exclusion, so every tracked file keeps a place in the map.
+
 ## 2026-11-23
 
 * **Changed**: AI-LinkMO CLI now lists `ai` and `.github/workflows/cli-tests.yml` under sources: the wrapper script is where the API-mode default is set, and the workflow is where the CI test command runs.

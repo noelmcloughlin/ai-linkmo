@@ -16,7 +16,7 @@ dependsOn:
   - https://noelmcloughlin.github.io/ai-linkmo/knowledge/services/fastapi-backend
 verified:
   - by: process:ktl-librarian
-    at: "2026-11-23T15:55:02Z"
+    at: "2026-12-28T14:31:57Z"
 generated:
   by: process:ktl-librarian
   at: "2026-11-23T15:55:02Z"
