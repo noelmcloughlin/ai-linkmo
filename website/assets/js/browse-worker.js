@@ -5,7 +5,7 @@
 //
 // The page sends { id, open: { url, size, engine, wasm } } once, then
 // { id, sql, bind, limit } for each statement. Each gets one answer under its
-// id: what open() or run() returns, or { error }. While the database
+// id: what loadDatabase() or run() returns, or { error }. While the database
 // downloads, { progress } says how far it has come, from 0 to 1.
 let db;
 
@@ -38,7 +38,8 @@ async function download(url, size) {
   return bytes.subarray(0, got);
 }
 
-async function open({ url, size, engine, wasm }) {
+// Not named open(): CodeQL reads a call to that as the browser's window.open().
+async function loadDatabase({ url, size, engine, wasm }) {
   const [{ default: start }, bytes] = await Promise.all([import(vendor("sqlite3.js", engine)), download(url, size)]);
   const sqlite3 = await start({ locateFile: () => vendor("sqlite3.wasm", wasm) });
   // A statement that fails is answered to the page, which says so. SQLite's own note of it in the console is left out.
@@ -84,7 +85,7 @@ function run({ sql, bind, limit }) {
 
 addEventListener("message", async ({ data: { id, open: file, ...statement } }) => {
   try {
-    postMessage({ id, ...(file ? await open(file) : run(statement)) });
+    postMessage({ id, ...(file ? await loadDatabase(file) : run(statement)) });
   } catch (error) {
     // SQLite's own words, without the code they come with.
     postMessage({ id, error: String(error?.message ?? error).replace(/^SQLITE_\w+: sqlite3 result code \d+: /, "") });

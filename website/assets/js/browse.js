@@ -185,7 +185,7 @@ addEventListener("DOMContentLoaded", async () => {
   const heading = (words) => make("h2", { tabIndex: -1 }, words);
   const muted = (words) => make("span", { className: "muted" }, words);
   const plain = (value) => (value !== null && typeof value === "object" && !Array.isArray(value) ? value : {});
-  // A value that can be written and can name a row: text or a number, and no null or blob.
+  // A value that can be written and can name a row: text or a number.
   const scalar = (value) => ["string", "number", "bigint"].includes(typeof value);
 
   // The worker, and a promise for each answer it owes. stop() ends it, with

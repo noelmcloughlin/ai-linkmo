@@ -6,15 +6,15 @@
 # `.lokf/curators/`: `<id>.asc` as `gpg --armor --export` writes it, or
 # `<id>.pub` as `ssh-keygen` writes it, one key per line. Every commit in a
 # range that adds, changes or removes a `human:<id>` event under the bundle,
-# in `verified` or `generated`, must be signed by a key on file for exactly
-# that id. A GPG key counts with every subkey it carries, since most keys
+# in `verified`, `generated` or `refuted`, must be signed by a key on file for
+# exactly that id. A GPG key counts with every subkey it carries, since most keys
 # sign with a subkey. An SSH signature is checked with `ssh-keygen -Y verify`,
 # which needs OpenSSH 8.2 or later.
 #
-# A removal needs the same signature. That covers a `verified` event that
-# every parent held, struck out or gone with its concept. It covers a
-# `generated` record by a person too, unless a record by another person
-# replaces it, as Correct in ktl-curator does.
+# A removal needs the same signature. That covers a `verified` or `refuted`
+# event that every parent held, struck out or gone with its concept. It
+# covers a `generated` record by a person too, unless a record by another
+# person replaces it, as Correct in ktl-curator does.
 #
 # `--unattended` checks a change that nobody stands behind, such as a run of
 # the scheduled librarian, against HEAD, with no key and no forge. It reports
@@ -32,8 +32,8 @@
 #   - it is signed by another key, or by an expired or revoked one;
 #   - the id has no key on file, or is not a login any forge could list;
 #   - the range adds, changes or removes the key file of that id *and*
-#     records a confirmation by them, so nobody registers a key and vouches
-#     with it in one step;
+#     records a confirmation or a refutation by them, so nobody registers a
+#     key and vouches with it in one step;
 #   - a commit touches a bundle path that git quotes, changes frontmatter
 #     this reader cannot follow, or leaves a symbolic link under the bundle:
 #     each can hide an event.
@@ -185,7 +185,8 @@ sig_format() {  # commit -> pgp | ssh | none
 }
 
 # The human events of a concept, one per line, as
-# `<id or path>\t<by>\t<at>\t<revision>\t<verified|generated>`. It reads the
+# `<id or path>\t<by>\t<at>\t<revision>\t<verified|generated|refuted>`, and
+# for a `refuted` event its `reason` as a last cell. It reads the
 # frontmatter only, so an example in a body code fence is no claim. It reads
 # a block list in any key order, a flow-style item, a flow sequence and a
 # bare mapping, and gives whatever else it meets the actor (unreadable). An
@@ -203,24 +204,39 @@ human_events() {  # path -> events, reading the concept on stdin
       s = substr(s, 2, n - 2); if (index(s, q) || (q == "\"" && index(s, "\\"))) strange = 1; return s }
     if (s ~ /[[:space:]]#/ || s ~ /^[!&*|>@`%#]/) strange = 1
     return s }
-  # The schema gives an event only `by`, `at` and `revision`, so another key
-  # (a quoted `by`, a merge, an alias) is a spelling this reader cannot
-  # follow. Such an event, and one with an actor the schema does not allow,
-  # gets the actor (unreadable), which is no login, so each gate refuses it.
-  function kv(l,  k) { k = l; sub(/:.*/, "", k); sub(/^[[:space:]]+/, "", k); strange = 0
-    if (k == "by") by = val(l); else if (k == "at") at = val(l); else if (k == "revision") rev = val(l); else odd = 1
+  # The schema gives an event only `by`, `at` and `revision`, and a `refuted`
+  # event a `reason` too, so another key (a quoted `by`, a merge, an alias)
+  # is a spelling this reader cannot follow. Such an event, and one with an
+  # actor the schema does not allow, gets the actor (unreadable), which is no
+  # login, so each gate refuses it.
+  function kv(l,  k) { k = l; sub(/:.*/, "", k); sub(/^[[:space:]]+/, "", k); strange = (l !~ /^[^:]*:([[:space:]]|$)/)
+    if (k == "by") by = val(l); else if (k == "at") at = val(l); else if (k == "revision") rev = val(l); else if (k == "reason" && kind == "refuted") why = said(l); else odd = 1
     if (strange) odd = 1 }
+  # The `reason` of a `refuted` event: its words, as a parser reads them.
+  # The pen writes the same words back in other quotes, or in none, and that
+  # does not change what the person said. A control byte is one space, so the
+  # row keeps its cells. The value must end on its line. A block scalar, a
+  # quoted value that does not close on the line, and an escape other than
+  # `\"`, `\\`, `\/` and `\t` are strange, as is text after the closing quote.
+  function said(s,  q, n, i, c, out) { sub(/^[^:]*:[[:space:]]*/, "", s); sub(/[[:space:]]+$/, "", s); q = substr(s, 1, 1); n = length(s); out = ""
+    if (q != "\"" && q != "'"'"'") { sub(/[[:space:]]+#.*$/, "", s); if (s ~ /^[!&*|>@`%#]/) strange = 1; gsub(/[\001-\037\177]/, " ", s); return s }
+    for (i = 2; i <= n; i++) { c = substr(s, i, 1)
+      if (c == q && q == "'"'"'" && substr(s, i + 1, 1) == q) i++
+      else if (c == q) { if (substr(s, i + 1) !~ /^([[:space:]]+#.*)?$/) strange = 1; gsub(/[\001-\037\177]/, " ", out); return out }
+      else if (c == "\\" && q == "\"") { c = substr(s, ++i, 1); if (c == "t") c = " "; else if (c !~ /^["\\\/]$/) strange = 1 }
+      out = out c }
+    strange = 1; return out }
   function actor(a) { return a !~ /\\/ && (a ~ /^[^[:space:]:\/]+:[^[:space:]]+$/ || a ~ "^[^[:space:]/]+/[^[:space:]/]+$") }
   # Any edit a parser could read must change the output, so an unreadable
   # file gives one line that holds everything up to the closing delimiter,
   # with control bytes YAML forbids in place of its tabs and line ends.
   function unread() { bad = 1 }
   function emit() { if (inev && (odd || !actor(by))) { bad = 1; by = "" }
-    if (inev && by ~ /^human:/) { sub(/^human:/, "", by); out = out (cid ? cid : path) "\t" by "\t" at "\t" rev "\t" kind "\n" }
-    inev = 0; odd = 0; by = ""; at = ""; rev = "" }
-  function flow(s,  n, parts, i) { emit(); inev = 1; gsub(/[{}]/, "", s); n = split(s, parts, ",")
-    for (i = 1; i <= n; i++) if (parts[i] !~ /^[[:space:]]*$/) kv(parts[i]); emit() }
-  # A flow `verified` or `generated` may span lines, so collect it up to its
+    if (inev && by ~ /^human:/) { sub(/^human:/, "", by); out = out (cid ? cid : path) "\t" by "\t" at "\t" rev "\t" kind (kind == "refuted" ? "\t" why : "") "\n" }
+    inev = 0; odd = 0; kcol = 0; by = ""; at = ""; rev = ""; why = "" }
+  function flow(s,  n, parts, i, t) { emit(); inev = 1; t = s; gsub(/"[^"\\,{}]*"/, "", t); gsub(/'"'"'[^'"'"',{}]*'"'"'/, "", t); gsub(/[{}]/, "", s); n = split(s, parts, ",")
+    for (i = 1; i <= n; i++) if (parts[i] !~ /^[[:space:]]*$/) kv(parts[i]); if (t ~ /["'"'"']/) odd = 1; emit() }
+  # A flow `verified`, `generated` or `refuted` may span lines, so collect it up to its
   # closing bracket, or a forged confirmation would pass. The block is
   # unreadable when a quoted value holds a bracket or a quote, which would
   # end the form early here and not for a parser, or when text that no rule
@@ -254,12 +270,12 @@ human_events() {  # path -> events, reading the concept on stdin
   # A block indented whole, and a top-level key no plain `key:` spells, such as
   # a quoted key, `? key`, `<<:` or a flow mapping, can each hold an event.
   !seen && /[^[:space:]]/ && !/^[[:space:]]*#/ { seen = 1; if (/^[[:space:]]/) unread() }
-  /^["'"'"'?{[<!&*:|>]/ || /^(verified|generated)[[:space:]]+:/ { emit(); inv = 0; unread(); next }
+  /^["'"'"'?{[<!&*:|>]/ || /^(verified|generated|refuted)[[:space:]]+:/ { emit(); inv = 0; unread(); next }
   # The id keys every event of the concept: a strange id, or a second `id`
   # line, makes the file unreadable. An id that holds a control byte keys
   # no row, and the path keys them, so the cells of the row stay where they are.
   /^id:/ { strange = 0; cid = val($0); if (strange || ++ids > 1) unread(); if (cid ~ /[\001-\037\177]/) cid = "" }
-  /^(verified|generated):/ { emit(); inv = 1; kind = $0; sub(/:.*/, "", kind); rest = $0; sub(/^(verified|generated):[[:space:]]*/, "", rest); sub(/[[:space:]]+$/, "", rest)
+  /^(verified|generated|refuted):/ { emit(); inv = 1; kind = $0; sub(/:.*/, "", kind); rest = $0; sub(/^(verified|generated|refuted):[[:space:]]*/, "", rest); sub(/[[:space:]]+$/, "", rest)
     if (rest ~ /^\{/) { flowseq = 0; flowbuf = rest; inv = 0; if (index(rest, "}")) flushflow(); else inflow = 1 }
     else if (rest ~ /^\[/) { flowseq = 1; flowbuf = rest; inv = 0; if (index(rest, "]")) flushflow(); else inflow = 1 }
     else if (rest != "" && rest !~ /^#/ && rest !~ /^(null|~)$/) unread()
@@ -270,8 +286,8 @@ human_events() {  # path -> events, reading the concept on stdin
   inv && /^[^[:space:]-]/ { emit(); inv = 0 }
   inv && /^[[:space:]]*-[[:space:]]*(#.*)?$/ { emit(); inev = 1; next }
   inv && /^[[:space:]]*-[[:space:]]*\{/ { rest = $0; sub(/^[[:space:]]*-[[:space:]]*/, "", rest); flow(rest); next }
-  inv && /^[[:space:]]*-[[:space:]]+/ { emit(); inev = 1; rest = $0; sub(/^[[:space:]]*-[[:space:]]+/, "", rest); kv(rest); next }
-  inv && /^[[:space:]]+[a-z_]+:/ { inev = 1; kv($0); next }
+  inv && /^[[:space:]]*-[[:space:]]+/ { emit(); inev = 1; match($0, /^[[:space:]]*-[[:space:]]+/); kcol = RLENGTH; rest = $0; sub(/^[[:space:]]*-[[:space:]]+/, "", rest); kv(rest); next }
+  inv && /^[[:space:]]+[a-z_]+:/ { inev = 1; match($0, /^[[:space:]]+/); if (!kcol) kcol = RLENGTH; else if (RLENGTH != kcol) odd = 1; kv($0); next }
   inv && /^[[:space:]]+[^[:space:]#]/ { inev = 1; odd = 1; next }
   END { if (plain && dashes >= 2 && path !~ /(^|\/)log\.md$/) unread(); emit(); printf "%s", out; if (bad) { printf "%s\t(unreadable)\t\t", cid ? cid : path; for (i = 1; i <= NR; i++) if (i in raw) printf "%s\001", raw[i]; printf "\tverified\n" } }'
 }
@@ -305,12 +321,19 @@ changed_paths() {  # commit, pathspecs... -> paths, one per line
 }
 
 # The events that every parent held and the commit no longer holds. A
-# `verified` event always counts, and a `generated` record only when the
-# concept no longer holds one by a person.
+# `verified` or `refuted` event always counts, and a `generated` record only
+# when the concept no longer holds one by a person.
 removed_from() {  # events-before file, events-now file -> the removed events that need their person
   comm -23 "$1" "$2" | awk -F'\t' -v now="$2" '
     BEGIN { while ((getline line < now) > 0) { split(line, f, "\t"); if (f[6] == "generated") kept[f[2]] = 1 } }
-    $6 == "verified" || !($2 in kept)'
+    $6 != "generated" || !($2 in kept)'
+}
+# What an event is called in a finding: a `refuted` event is a refutation,
+# and a `verified` event or a `generated` record a confirmation. Out come the
+# id of the concept, the actor, that word and the time, which may be empty
+# and so comes last.
+named() {  # events on stdin -> `<id>\t<by>\t<confirmation|refutation>\t<at>`
+  awk -F'\t' '{ print $2 "\t" $3 "\t" ($6 == "refuted" ? "refutation" : "confirmation") "\t" $4 }'
 }
 
 # The toolkit follows a symbolic link and git does not, so a link onto a file
@@ -390,20 +413,23 @@ if [ "$unattended" -eq 1 ]; then
   done < <(git -c core.quotePath=false diff --name-status -M HEAD -- "$bundle" "$doorway" 2>/dev/null | grep -E '^R' || true)
   # Each list keeps its repeats: a second copy of an event or of a note is an addition.
   for kind in events notes; do sort "$home/was.$kind" -o "$home/was.$kind"; sort "$home/now.$kind" -o "$home/now.$kind"; done
-  while IFS="$(printf '\t')" read -r _ id by at _; do
+  while IFS="$(printf '\t')" read -r id by what at; do
     [ -n "$id" ] || continue
     case "$by" in
       "(unreadable)") say "$id: an unattended change writes frontmatter this gate cannot read - spell it as conventions rule 10 asks" ;;
-      *) say "$id: an unattended change adds or changes a confirmation by human:$by ($at)" ;;
+      *) say "$id: an unattended change adds or changes a $what by human:$by ($at)" ;;
     esac
-  done < <(comm -13 "$home/was.events" "$home/now.events")
-  while IFS="$(printf '\t')" read -r _ id by at _; do
+  done < <(comm -13 "$home/was.events" "$home/now.events" | named)
+  # A concept that the change leaves unreadable has the line above for its
+  # events: the gate cannot tell a removed event from one it no longer reads.
+  unread_now="$(comm -13 "$home/was.events" "$home/now.events" | named | awk -F'\t' '$2 == "(unreadable)" { print $1 }')"
+  while IFS="$(printf '\t')" read -r id by what at; do
     [ -n "$id" ] || continue
     case "$by" in
       "(unreadable)") say "$id: an unattended change removes frontmatter this gate could not read, which may have held a person's record" ;;
-      *) say "$id: an unattended change removes a confirmation by human:$by ($at)" ;;
+      *) printf '%s\n' "$unread_now" | grep -qxF -- "$id" || say "$id: an unattended change removes a $what by human:$by ($at)" ;;
     esac
-  done < <(comm -23 "$home/was.events" "$home/now.events")
+  done < <(comm -23 "$home/was.events" "$home/now.events" | named)
   while IFS="$(printf '\t')" read -r f _; do
     [ -n "$f" ] && say "$f: an unattended change adds a note in a person's name"
   done < <(comm -13 "$home/was.notes" "$home/now.notes")
@@ -467,6 +493,7 @@ for sha in $commits; do
   printf '%s\n' "$files" | events_in "$sha" ${parents[@]+"${parents[@]}"} > "$home/sha.events"
   added="$(comm -13 "$home/parent.events" "$home/sha.events" | cut -f3 | sort -u)"
   gone="$(removed_from "$home/every.events" "$home/sha.events" | cut -f3 | sort -u)"
+  { comm -13 "$home/parent.events" "$home/sha.events"; removed_from "$home/every.events" "$home/sha.events"; } | cut -f3,6 > "$home/kinds"
   ids="$(printf '%s\n%s\n' "$added" "$gone" | sed '/^$/d' | sort -u)"
   [ -n "$ids" ] || continue
   # One concept and one person count once, however many events of theirs it holds.
@@ -484,6 +511,9 @@ for sha in $commits; do
     # What this commit does with that person's record, for the finding's wording.
     does="adds or changes"
     printf '%s\n' "$added" | grep -qxF -- "$id" || does="removes"
+    # A finding says refutation when each event of that person here is a
+    # `refuted` one, and else confirmation.
+    what="$(ID="$id" awk -F'\t' '$1 == ENVIRON["ID"] { if ($2 == "refuted") r = 1; else c = 1 } END { print (r && !c) ? "refutation" : "confirmation" }' "$home/kinds")"
     # A forge login is letters, digits, '.', '_' and '-'; anything else names
     # nobody the gate can look up, and could name a path outside $curators.
     case "$id" in
@@ -491,11 +521,11 @@ for sha in $commits; do
         say "$short $does frontmatter this gate cannot read, which may hold a person's record - spell it as conventions rule 10 asks"
         continue ;;
       *[!A-Za-z0-9._-]*|[!A-Za-z0-9]*)
-        say "$short $does a confirmation by human:$id, which is not a login this gate can check (letters, digits, . _ - only)"
+        say "$short $does a $what by human:$id, which is not a login this gate can check (letters, digits, . _ - only)"
         continue ;;
     esac
     if [ -L "$curators/$id.asc" ] || [ -L "$curators/$id.pub" ]; then
-      say "$short $does a confirmation by human:$id, whose key on file is a symbolic link - a key is a file of its own"
+      say "$short $does a $what by human:$id, whose key on file is a symbolic link - a key is a file of its own"
       continue
     fi
     has_asc=0; has_pub=0
@@ -505,43 +535,43 @@ for sha in $commits; do
       *" $id "*)
         case " $rekeyed_said " in *" $id "*) ;; *)
           rekeyed_said="$rekeyed_said $id"
-          say "$base..$head adds or changes the key on file for human:$id and a confirmation by them in the same range - land the key in its own reviewed change first" ;;
+          say "$base..$head adds or changes the key on file for human:$id and a $what by them in the same range - land the key in its own reviewed change first" ;;
         esac
         continue ;;
     esac
     if [ "$has_asc" -eq 0 ] && [ "$has_pub" -eq 0 ]; then
-      say "$short $does a confirmation by human:$id, who has no key on file at $curators/$id.asc or $id.pub"
+      say "$short $does a $what by human:$id, who has no key on file at $curators/$id.asc or $id.pub"
       continue
     fi
     case "$format" in
       none)
-        say "$short $does a confirmation by human:$id but is unsigned" ;;
+        say "$short $does a $what by human:$id but is unsigned" ;;
       pgp)
         if [ "$has_asc" -eq 0 ]; then
-          say "$short $does a confirmation by human:$id with a GPG signature, but the key on file for them is an SSH key ($id.pub)"
+          say "$short $does a $what by human:$id with a GPG signature, but the key on file for them is an SSH key ($id.pub)"
         elif [ "$gpg_ok" -eq 0 ]; then
-          say "$short $does a confirmation by human:$id with a GPG signature, and gpg is not installed here to verify it"
+          say "$short $does a $what by human:$id with a GPG signature, and gpg is not installed here to verify it"
         elif printf '%s\n' "$status" | grep -qE '^\[GNUPG:\] (EXPKEYSIG|REVKEYSIG|EXPSIG)'; then
-          say "$short $does a confirmation by human:$id signed by a key that has expired or been revoked"
+          say "$short $does a $what by human:$id signed by a key that has expired or been revoked"
         elif [ -z "$signer" ]; then
           unknown="$(printf '%s\n' "$status" | awk '/^\[GNUPG:\] NO_PUBKEY/ {print $3; exit}')"
           if [ -n "$unknown" ]; then
-            say "$short $does a confirmation by human:$id but is signed by another key ($unknown, on file for nobody)"
+            say "$short $does a $what by human:$id but is signed by another key ($unknown, on file for nobody)"
           else
-            say "$short $does a confirmation by human:$id but its signature does not verify (damaged, or made over different content)"
+            say "$short $does a $what by human:$id but its signature does not verify (damaged, or made over different content)"
           fi
         elif ! gpg_fprs "$id" | grep -qx "$signer"; then
-          say "$short $does a confirmation by human:$id but is signed by another key (${signer#"${signer%????????????????}"} is not in $id.asc)"
+          say "$short $does a $what by human:$id but is signed by another key (${signer#"${signer%????????????????}"} is not in $id.asc)"
         fi ;;
       ssh)
         if [ "$has_pub" -eq 0 ]; then
-          say "$short $does a confirmation by human:$id with an SSH signature, but the key on file for them is a GPG key ($id.asc)"
+          say "$short $does a $what by human:$id with an SSH signature, but the key on file for them is a GPG key ($id.asc)"
         elif ! have ssh-keygen; then
-          say "$short $does a confirmation by human:$id with an SSH signature, and ssh-keygen is not installed here to verify it"
+          say "$short $does a $what by human:$id with an SSH signature, and ssh-keygen is not installed here to verify it"
         else
           signature_of "$sha" > "$home/$sha.sig"
           if ! payload_of "$sha" | ssh-keygen -Y verify -f "$(allowed_of "$id")" -I "$id" -n git -s "$home/$sha.sig" >/dev/null 2>&1; then
-            say "$short $does a confirmation by human:$id but its SSH signature is not by a key in $id.pub"
+            say "$short $does a $what by human:$id but its SSH signature is not by a key in $id.pub"
           fi
         fi ;;
     esac

@@ -16,7 +16,8 @@
 #   - moves each feedback entry an operation handled out of feedback.md and
 #     into the ledger of questions readers asked, ten to a patch at most;
 #   - refuses an operation that would write a `human:` actor, rewrite text a
-#     person wrote, or delete a concept a person confirmed or left a note on;
+#     person wrote, or delete a concept a person confirmed, refuted or left a
+#     note on;
 #   - refuses a relation the patch adds that names no concept of the bundle,
 #     and the deletion of a concept another still relates to;
 #   - refuses a patch that deletes more than ten concepts, so that a run
@@ -27,7 +28,15 @@
 #     does not hold;
 #   - refuses an excerpt that is empty or longer than 500 characters, and a
 #     sources id the patch gives another resource or excerpt than another
-#     concept gives it, since the id is one node in the graph.
+#     concept gives it, since the id is one node in the graph;
+#   - writes a body of more than 32768 bytes that a `create`, a `patch` or a
+#     `rewrite` leaves, and prints one line that names the concept and its
+#     size: the work list of knowledge-report.sh asks for a split.
+#     KNOWLEDGE_CONCEPT_BYTES sets another limit, a whole number above 0, for
+#     both scripts;
+#   - prints one line for each concept whose refutation the patch ends. Any
+#     edit ends a refutation, so the line asks for a check that this one
+#     answers its reason.
 #
 # Every concept it writes keeps a person's record as it was: each `human:`
 # event and each note in a person's name, as knowledge-provenance.sh
@@ -150,6 +159,8 @@ OPEN_Q = "## Open questions"
 # limit, so a page copied whole would pass its check, break on every edit to
 # the file, and reproduce the source inside a bundle that may be published.
 EXCERPT_MAX = 500
+BODY_BYTES = 32768  # the body size past which the work list of knowledge-report.sh asks for a split; KNOWLEDGE_CONCEPT_BYTES sets another
+SIZED = {"create", "patch", "rewrite"}  # the operations whose body the pen measures against it
 BULLET_RE = re.compile(r"^- \d{4}-\d{2}-\d{2}, (\S+?): ")  # an open question's actor, in the shape the curator writes
 # A web address that is not already an autolink, a link's target or a link's
 # text: no `<`, `](` or `[` before it. A pair of parentheses inside it stays
@@ -164,6 +175,10 @@ HANDOFF_LINES, HANDOFF_CHARS = 10, 300
 # What a new file's mode loses, read once: os.umask can only be read by setting it.
 UMASK = os.umask(0)
 os.umask(UMASK)
+# A time as OKF 0.3 section 5 writes one and knowledge-report.sh reads it: a
+# date, or a date and a time to the second with Z or an offset.
+TIME_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}(T([01][0-9]|2[0-3])(:[0-5][0-9]){2}(\.[0-9]+)?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9]))?")
+NO_TIME = dt.datetime.min.replace(tzinfo=dt.timezone.utc)  # before every time a concept can hold
 FEEDBACK_ENTRIES = 10  # the reader entries one patch may handle; the rest wait for the next run
 DELETIONS = 10  # the concepts one patch may delete; the rest wait for the next run
 # The characters Unicode calls default ignorable, which a renderer draws as
@@ -273,7 +288,7 @@ ops:
   - op: reindex                  # both index bullets re-derived from the frontmatter; the concept is not written
     path: policies/retention.md
 
-  - op: delete                   # the file and its index bullets; refused when a person confirmed it or left a note on it, or an index names it in a sentence; ten to a patch at most
+  - op: delete                   # the file and its index bullets; refused when a person confirmed it, refuted it or left a note on it, or an index names it in a sentence; ten to a patch at most
     path: services/legacy-sync.md
     log: "**Removal**: Legacy Sync; `services/legacy-sync/` was deleted in a1b2c3d."
 
@@ -417,14 +432,18 @@ def read_yaml(text: str):
         loader.dispose()
 
 
+def escaped_in_double_quotes(text: str) -> bool:
+    """Whether PyYAML writes a backslash escape for this text in double quotes, where single quotes hold it as it is: a double quote, as an ETag has, or a character above U+FFFF, such as an emoji. A line reader does not read an escape, so the gate would call the concept unreadable and the report would print the escape."""
+    return '"' in text or any(ch > "\uffff" for ch in text)
+
+
 class Dumper(yaml.SafeDumper):
     """Writes frontmatter the way the bundle's own files do: a scalar that needs quoting gets double quotes, and one KeepLoader kept as text goes back as that text."""
 
     def choose_scalar_style(self):
         style = super().choose_scalar_style()
-        # A value holding a double quote, such as an ETag, keeps single quotes:
-        # double quotes would need a backslash escape, which the gate reads as unreadable.
-        return '"' if style == "'" and '"' not in self.event.value else style
+        # Single quotes stay round a value that double quotes would escape.
+        return '"' if style == "'" and not escaped_in_double_quotes(self.event.value) else style
 
     def increase_indent(self, flow=False, indentless=False):
         # PyYAML writes a list under a key with its dashes at the key's
@@ -435,11 +454,11 @@ class Dumper(yaml.SafeDumper):
 
 
 class Quoted(str):
-    """A revision, always quoted: a short hash such as 1234e56 reads as a number to a YAML 1.2 reader unquoted. Double quotes, or single quotes round an ETag's own double quotes."""
+    """A revision, always quoted: a short hash such as 1234e56 reads as a number to a YAML 1.2 reader unquoted. Double quotes, or single quotes round a value that double quotes would escape, such as an ETag's own double quotes."""
 
 
 Dumper.add_representer(Plain, lambda dumper, text: dumper.represent_scalar(text.tag, str(text)))
-Dumper.add_representer(Quoted, lambda dumper, text: dumper.represent_scalar("tag:yaml.org,2002:str", str(text), style="'" if '"' in text else '"'))
+Dumper.add_representer(Quoted, lambda dumper, text: dumper.represent_scalar("tag:yaml.org,2002:str", str(text), style="'" if escaped_in_double_quotes(text) else '"'))
 
 
 def quote_revisions(value):
@@ -490,6 +509,43 @@ def human_events(value, slot: str):
     elif isinstance(value, list):
         for inner in value:
             yield from human_events(inner, slot)
+
+
+def instant(value) -> dt.datetime | None:
+    """A time in UTC, where a date is its first instant, or None for a value that does not read as one."""
+    text = str(value).upper()
+    if not TIME_RE.fullmatch(text):
+        return None
+    try:
+        t = dt.datetime.fromisoformat(text)
+        return t.astimezone(dt.timezone.utc) if t.tzinfo else t.replace(tzinfo=dt.timezone.utc)
+    except (ValueError, OverflowError):
+        return None
+
+
+def last_change(fm: dict) -> dt.datetime | None:
+    """When the text of a concept last changed, or None when that does not read: the later of `generated.at`, or the older `timestamp` with no `generated`, and `revised.at`."""
+    made, revised = fm.get("generated"), fm.get("revised")
+    if isinstance(revised, Plain) and revised.lower() in ("", "~", "null"):
+        revised = None
+    times = [instant(made.get("at")) if isinstance(made, dict) else instant(fm.get("timestamp")) or NO_TIME]
+    if revised:
+        times.append(instant(revised.get("at")) if isinstance(revised, dict) else None)
+    return None if None in times else max(times)
+
+
+def refutation(fm: dict) -> tuple | None:
+    """Who refutes the concept as it stands, and the time of the latest such event, by the rule of knowledge-report.sh. An event stands unless its time reads and is earlier than the last change, and each one stands when that change has no time that reads. A person's comes before automation's."""
+    events, changed = fm.get("refuted"), last_change(fm)
+    if not isinstance(events, list):
+        events = [events] if isinstance(events, dict) else []
+    standing = []
+    for event in events:
+        event = event if isinstance(event, dict) else {}
+        at = instant(event.get("at"))
+        if at is None or changed is None or at >= changed:
+            standing.append((re.fullmatch(r"human:\S+", str(event.get("by"))) is not None, at or NO_TIME))
+    return max(standing, default=None)
 
 
 def seen_notes(body: str) -> list:
@@ -575,6 +631,11 @@ def record_findings(path: str, was: Counter, now: Counter) -> list:
                 findings.append(f"{path}: this patch would remove a note a person left ({name}); only ktl-curator clears one, on that person's word, and a rewrite carries the {OPEN_Q} section over only when its own body has none")
             else:
                 findings.append(f"{path}: this patch would add a note in a person's name ({name}); only ktl-curator records one, on that person's word")
+        elif entry[0] == "refuted" and what == "remove":
+            # A `delete` of the concept is what takes one out, since `unset`
+            # refuses the key. An event that a patch would change comes here
+            # too, as one removed and one added.
+            findings.append(f"{path}: this patch would remove a person's refuted event ({entry[1]}, {entry[2] or 'no time'}); the pen does not remove one: an edit ends a refutation and the event stays in the file, and the curator retires a concept whose source is gone")
         else:
             findings.append(f"{path}: this patch would {what} a person's {entry[0]} event ({entry[1]}, {entry[2] or 'no time'}); only ktl-curator writes one, in a live session")
     return findings
@@ -667,6 +728,7 @@ class Concept:
         self.touched = False
         self.record = person_record(text)  # what the file holds in a person's name, before any operation
         self.targets_before: set = set()
+        self.refuted: tuple | None = None  # who refuted the text the file holds, and when
         if text is None:
             self.fm, self.body = {}, ""
             return
@@ -686,12 +748,17 @@ class Concept:
         # this text back, so a comment or a folded line a person wrote stays.
         self.fm_text, self.fm_read = fm_text, copy.deepcopy(fm)
         self.targets_before = relation_targets(fm)
+        self.refuted = refutation(fm)
 
     def text(self) -> str:
         """The concept as it would be written: the frontmatter re-dumped only when an operation changed it."""
         if getattr(self, "fm_text", None) is not None and self.fm == self.fm_read:
             return "---\n" + self.fm_text + "\n---\n" + self.body.rstrip("\n") + "\n"
         return dump(self.fm, self.body)
+
+    def body_bytes(self) -> int:
+        """The size of the body as `text` writes it: every byte after the line that closes the frontmatter, as knowledge-report.sh counts it for the work list."""
+        return len((self.body.rstrip("\n") + "\n").encode("utf-8"))
 
     def events(self) -> list:
         v = self.fm.get("verified")
@@ -1587,7 +1654,7 @@ class Bundle:
         return "\n".join(out).rstrip("\n") + "\n"
 
     def ledger_text(self) -> str | None:
-        """The ledger with this run's lines appended. It only ever grows: no line already in it is read, moved or rewritten."""
+        """The ledger with this run's lines appended. It only ever grows: no line already in it is moved or rewritten."""
         if not self.ledger_lines:
             return None
         text = self.ledger.read_text(encoding="utf-8").rstrip("\n") + "\n" if self.ledger.is_file() else LEDGER_HEAD
@@ -1618,6 +1685,20 @@ def log_line(text, what: str, label: str = "Changed") -> str:
     if own and own.group(1).strip(" :").lower() in CURATOR_LABELS:
         raise Refused(f"{what} line starts with **{own.group(1)}**, a line only ktl-curator writes, for a person")
     return text if text.startswith("**") else f"**{label}**: {text}"
+
+
+def body_limit() -> int:
+    """The limit in bytes: BODY_BYTES, or the whole number above 0 that KNOWLEDGE_CONCEPT_BYTES holds. Any other value leaves the limit at BODY_BYTES, and a line on standard error says so, as knowledge-report.sh does."""
+    raw = os.environ.get("KNOWLEDGE_CONCEPT_BYTES", "")
+    if not raw:
+        return BODY_BYTES
+    try:
+        if re.fullmatch(r"[0-9]+", raw) and int(raw) > 0:
+            return int(raw)
+    except ValueError:  # more digits than Python reads as one number
+        pass
+    print(f"knowledge-apply.py: KNOWLEDGE_CONCEPT_BYTES is not a whole number above 0, so the limit is {BODY_BYTES} bytes", file=sys.stderr)
+    return BODY_BYTES
 
 
 def print_diff(file: Path, rel: Path, text: str | None) -> None:
@@ -2014,6 +2095,23 @@ def main(argv: list[str]) -> int:
             print(f"  {line}")
     for line in bundle.uncompared:
         print(line)
+    # A long body is written all the same, since a refusal would stop a run
+    # that only added a sentence to a concept already over the limit. A
+    # retired concept is not measured: the work list leaves it out.
+    sized = sorted({op["path"] for op in doc["ops"] if op["op"] in SIZED})
+    sized = [(path, bundle.concepts[path]) for path in sized if not bundle.concepts[path].deleted and not bundle.concepts[path].retired()]
+    if sized:
+        limit = body_limit()
+        for path, c in sized:
+            if c.body_bytes() > limit:
+                print(f"{path}: the body is {c.body_bytes()} bytes, over the limit of {limit}; the pen does not refuse it, and the work list will ask for a split")
+    for path, c in bundle.concepts.items():
+        if c.refuted is None or not c.touched or c.deleted or c.retired():
+            continue
+        person, at = c.refuted
+        still = refutation(c.fm)
+        if still is None or (person and not still[0]):
+            print(f"{path}: {'a person' if person else 'automation'} refuted this on {at.date()}, and this patch ends that refutation; check that the edit answers its reason")
     if bundle.demoted:
         print(f"confirmed by a person, and edited {'by this patch' if a.dry_run else 'here'}: {', '.join(bundle.demoted)}; each reads as edited since that confirmation until the curator looks again")
     if not a.dry_run:

@@ -25,7 +25,10 @@
 #   result, and leaves out a check that did not run. `outcome` says how the
 #   run ended. `agent_exit` is the exit status of the agent's command, absent
 #   when it did not run. `pull_request` is the number of the pull request it
-#   opened.
+#   opened. knowledge-report.sh reads `stamped_at`, or `started_at` and
+#   `ended_at` in a record without it, with `commit` and `outcome`, to know
+#   which events a run wrote and what it had read. It compares the times as
+#   text, so each has one shape: UTC, to the second.
 #
 # SoftwareAgent: one piece of software that ran: the skill, the model or
 #   the harness, by `role`. `name` is the skill's name, the model's id or
@@ -51,7 +54,7 @@ classes:
     tree_root: true
     broad_mappings:
       - prov:Activity
-    slots: [id, workflow, trigger, started_at, ended_at, commit, work_list, patch_file, agents, agent_exit, checks, outcome, pull_request, url]
+    slots: [id, workflow, trigger, started_at, ended_at, stamped_at, commit, work_list, patch_file, agents, agent_exit, checks, outcome, pull_request, url]
     slot_usage:
       id: {required: true}
       workflow: {required: true}
@@ -89,11 +92,17 @@ slots:
   started_at:
     description: when the run started, in UTC
     range: datetime
+    pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
     slot_uri: prov:startedAtTime
   ended_at:
     description: when the record was written, at the end of the run, in UTC
     range: datetime
+    pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
     slot_uri: prov:endedAtTime
+  stamped_at:
+    description: when the pen stamped the events the run wrote, in UTC; absent when the pen did not run
+    range: datetime
+    pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
   commit:
     description: the full commit id of the default branch the run read
     pattern: "^[0-9a-f]{40}$"

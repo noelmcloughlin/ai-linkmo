@@ -9,6 +9,11 @@
 # line, with the kind, the date and how many entries now wait, and never the
 # text of an entry.
 #
+# An entry is recorded once. While one waits, a second with the same kind,
+# concept and text is left out, whoever it is for. A check that reports one
+# gap on every run then takes one of the ten entries the librarian handles in
+# a run, and no more.
+#
 # Bash 3.2 and POSIX tools only, so it runs on macOS's stock bash and on Git
 # for Windows.
 #
@@ -36,7 +41,7 @@
 # The day heading is the date today in UTC.
 #
 # Exit:
-#   0  recorded;
+#   0  recorded, or already waiting;
 #   2  the call was wrong, and nothing was written;
 #   1  the file could not be written (a read-only .lokf/, most often, another
 #      run holding it, or a symbolic link where the script writes), and the
@@ -175,13 +180,26 @@ trap 'rmdir "$lock" 2>/dev/null; [ -z "$tmp" ] || rm -f "$tmp"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
+# The text never holds ` - docent`, so the first one in a line starts its
+# attribution, and what stands before it is the entry.
+if [ -f "$file" ] && KF_ENTRY="${entry%% - docent*}" awk '
+  BEGIN { entry = ENVIRON["KF_ENTRY"]; found = 1 }
+  { line = $0; sub(/\r$/, "", line); at = index(line, " - docent") }
+  at > 0 && substr(line, 1, at - 1) == entry { found = 0; exit }
+  END { exit found }
+' "$file" 2>/dev/null; then
+  waiting="$(grep -c '^- \*\*' "$file" 2>/dev/null || true)"
+  printf 'already recorded: %s in .lokf/feedback.md, so nothing was added (%s waiting for the librarian)\n' "$kind" "${waiting:-1}"
+  exit 0
+fi
+
 # mktemp picks a name a committed link cannot already hold, unlike $$.
 # Its file is owner-only, so chmod gives it the mode a new file takes here.
 tmp="$(mktemp "$dir/feedback.md.XXXXXX" 2>/dev/null)" || { tmp=""; readonly_bundle; }
 chmod "$(printf '%o' $((0666 & ~$(umask))))" "$tmp" 2>/dev/null || :
 
 # feedback.md is not knowledge and has no frontmatter; it appears the first
-# time a reader's agent records a gap, which may be this call.
+# time a reader's agent records a gap.
 if [ ! -s "$file" ]; then
   {
     echo "# Reader feedback for the librarian"
