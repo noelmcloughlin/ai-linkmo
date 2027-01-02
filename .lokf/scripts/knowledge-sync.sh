@@ -23,9 +23,9 @@
 #   - points the no-Python link to LOKF's schema in .lokf/README.md at the
 #     commit tagged with the lokf floor (the manifest's `floored` rule);
 #   - reports local edits it overwrote, and host files no manifest line names;
-#   - writes the changelog entry, which names the release in one bold
-#     sentence, under "## [Unreleased]", "### Changed", in the changelog the
-#     host's site shows, replacing what earlier syncs wrote there;
+#   - writes the changelog entry, which names the release in one sentence,
+#     under "## [Unreleased]", "### Changed", in the changelog the host's
+#     site shows, replacing what earlier syncs wrote there;
 #   - runs the sidecar's checks on the result.
 # It starts from a clean tree, on the current branch or a new one from
 # origin's default branch, and leaves the diff for git to show. Where git
@@ -41,10 +41,11 @@
 #
 # Usage: knowledge-sync.sh [options] <tag>
 #   <tag>             the release, as vMAJOR.MINOR.PATCH, or `latest` for the
-#                     newest release the index has
+#                     newest release the index has for the oldest Python the
+#                     host's requires-python allows
 #   --versions        say the release the host is at, the one this copy of
-#                     the script came with and the newest the index has, and
-#                     sync nothing; it takes no tag
+#                     the script came with and the newest the host can take,
+#                     and sync nothing; it takes no tag
 #   --host <dir>      the host; by default the nearest parent holding .lokf/
 #   --source <dir>    a folder of wheels used as the only index (uv's
 #                     --no-index --find-links); it must hold every package
@@ -56,8 +57,8 @@
 #                     A host with no git, or with a gitignored .lokf/, is
 #                     synced this way without the flag
 #   --dry-run         read the release and report what a sync would copy,
-#                     add, move and write, and write nothing in the host;
-#                     the pin is locked in a copy of its files
+#                     add, move and write; the pin is locked in a copy of
+#                     its files
 #   --diff <file>     write the sync's change as a unified diff, from the
 #                     files as they were to the files as written, which
 #                     `patch -R -p1` undoes. A diff cannot carry uv.lock or
@@ -276,6 +277,16 @@ floor_of() { sed -nE 's/^[[:space:]]*requires-python[[:space:]]*=[[:space:]]*">=
 # What a pyproject.toml gives requires-python, quotes and all, or nothing
 # when the key is not there: <file>.
 floor_value() { sed -nE 's/^[[:space:]]*requires-python[[:space:]]*=[[:space:]]*//p' "$1" | sed -E 's/[[:space:]]*(#.*)?$//' | head -n 1; }
+# The oldest Python a host allows, as the option that makes uv pick releases
+# for it, or nothing where the host names none: <pyproject.toml>. Without the
+# option uv picks for the machine's own Python, and passes over a release
+# that needs a later one. An old python3 would then keep the host at an old
+# release, with nothing said.
+for_python() {
+  local oldest
+  oldest="$(floor_value "$1" | grep -oE '3\.[0-9]+' | sort -V | head -n 1)" || true
+  if [[ -n "$oldest" ]]; then printf '%s\n' "--python-version=$oldest"; fi
+}
 # One dependency line without its indent, comma and comment: <line>.
 bare_dep() { printf '%s\n' "$1" | sed -E 's/^[[:space:]]*//; s/[[:space:]]*,?[[:space:]]*(#.*)?$//'; }
 # The lokf floor a pyproject.toml names, as X.Y.Z, or nothing when its lokf
@@ -415,13 +426,14 @@ locked() {
 }
 
 # The sync's own changelog entry, as this copy and earlier ones wrote it:
-# one line, whose bold sentence ends at the link to the release, followed
-# only by sentences a sync wrote. A line a person reworded or added to is
-# theirs.
+# one line, whose first sentence ends at the link to the release, followed
+# only by sentences a sync wrote. Earlier copies set that first sentence in
+# bold. A line a person reworded or added to is theirs.
 # shellcheck disable=SC2016 # the backticks are Markdown's code spans
 list_re='`[^`]+`((, | and )`[^`]+`)*'
 said_re="The release changed $list_re here|The sync also wrote the template over a local edit of $list_re|None of the sidecar copies this repository carries changed|$list_re is LOKF core from lokf [0-9]+[.][0-9]+[.][0-9]+, the release \`[^\`]+\` pins|The copy here differed from that release's file, a local edit|No plugin change"
-own_entry_re="^- [*][*]The (sidecar copies and the skills pin are|skills pin is) at Knowledge Trust Ladder [[]v[0-9]+[.][0-9]+[.][0-9]+][(]https://[^ ()]+[)][.][*][*]( ($said_re)[.])*\$"
+first_re="The (sidecar copies and the skills pin are|skills pin is) at Knowledge Trust Ladder [[]v[0-9]+[.][0-9]+[.][0-9]+][(]https://[^ ()]+[)][.]"
+own_entry_re="^- (${first_re}|[*][*]${first_re}[*][*])( ($said_re)[.])*\$"
 
 # The awk function that finds the sync's own entries under "## [Unreleased]",
 # for each program that reads them. mark_own() sets own[i] for each, from
@@ -500,7 +512,7 @@ add_entry() {
 
 # The entry a sync to <tag> writes: <host> <its changelog as it stands>
 # <tag> <the release the pin names, or nothing>. It names the release in one
-# bold sentence, and the report and the pull request list the files. Its
+# sentence, and the report and the pull request list the files. Its
 # link starts where the first of the sync's own entries under Unreleased
 # did, so the host's next release carries one entry for every release since
 # its last. "No plugin change" is added for an Obsidian plugin, whose root
@@ -518,7 +530,7 @@ entry_of() {
   if [[ -f "$host/manifest.json" ]] && grep -q '"minAppVersion"' "$host/manifest.json"; then
     tail=" No plugin change."
   fi
-  printf '%s\n' "- **The sidecar copies and the skills pin are at Knowledge Trust Ladder [$tag]($link).**$tail"
+  printf '%s\n' "- The sidecar copies and the skills pin are at Knowledge Trust Ladder [$tag]($link).$tail"
 }
 
 # The site's folder, the first of ktl-website/ and website/ that holds
@@ -842,7 +854,7 @@ pin_at() {
 # the pin, the newest release on the host's index, and the state of this
 # workflow's branch and last pull request, never a title, body or comment.
 workflow_read() {
-  local wanted="$1" pin tag found
+  local wanted="$1" pin tag found python
   pin="$(pinned "$pyproject" 2>/dev/null || true)"
   if [[ -z "$pin" ]]; then
     echo "::notice::$pyproject pins no ktl yet, so this sync adds the pin at the release it syncs to."
@@ -852,7 +864,8 @@ workflow_read() {
   if [[ -n "$wanted" ]]; then
     tag="$wanted"
   else
-    if ! found="$(cd .lokf && echo ktl | uv pip compile --quiet --no-deps --no-header --no-annotate - 2>"$RUNNER_TEMP/newest.err")"; then
+    python="$(for_python "$pyproject")"
+    if ! found="$(cd .lokf && echo ktl | uv pip compile --quiet --no-deps --no-header --no-annotate ${python:+"$python"} - 2>"$RUNNER_TEMP/newest.err")"; then
       echo "::error::The newest ktl could not be read from this host's index ($(tr '\n' ' ' < "$RUNNER_TEMP/newest.err" | cut -c1-200)). A private index needs its credential in UV_INDEX_KNOWLEDGE_USERNAME and UV_INDEX_KNOWLEDGE_PASSWORD."
       return 1
     fi
@@ -1343,12 +1356,14 @@ main() {
   # Where uv finds packages: the host's settings, or --source alone.
   local from=()
   [[ -z "$source" ]] || from=(--no-index --find-links "$source")
-  # The newest release the index has, as a tag, or nothing where the index
-  # does not answer or names none. uv runs in .lokf/ to use the host's index
-  # settings, as it does to lock the pin.
+  # The newest release the index has for the oldest Python the host allows,
+  # as a tag, or nothing where the index does not answer or names none. uv
+  # runs in .lokf/ to use the host's index settings, as it does to lock the
+  # pin.
   newest() {
-    local found
-    found="$(cd "$host/.lokf" && echo ktl | uv pip compile --quiet --no-deps --no-header --no-annotate ${from[@]+"${from[@]}"} - 2>/dev/null | sed -n 's/^ktl==//p' | sed -n 1p)" || true
+    local found python
+    python="$(for_python "$host/$pyproject")"
+    found="$(cd "$host/.lokf" && echo ktl | uv pip compile --quiet --no-deps --no-header --no-annotate ${python:+"$python"} ${from[@]+"${from[@]}"} - 2>/dev/null | sed -n 's/^ktl==//p' | sed -n 1p)" || true
     if [[ "$found" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then echo "v$found"; fi
   }
   local latest=""
@@ -1369,7 +1384,7 @@ main() {
       echo "   bundled   unknown: no pyproject.toml beside this copy of the script names its release"
     fi
     if [[ -n "$latest" ]]; then
-      echo "   latest    $latest: the newest release on the index uv reads; \`knowledge-sync.sh latest\` syncs to it"
+      echo "   latest    $latest: the newest release this host can take from the index uv reads; \`knowledge-sync.sh latest\` syncs to it"
     else
       echo "   latest    unknown: the index uv reads did not answer, so a release newer than these may exist"
     fi
@@ -1379,10 +1394,10 @@ main() {
     [[ -n "$latest" ]] || die "the newest release could not be read from the index uv reads; name the release, as vMAJOR.MINOR.PATCH"
     tag="$latest"
     version="${tag#v}"
-    echo "   latest   $tag is the newest release on the index uv reads"
+    echo "   latest   $tag is the newest release this host can take from the index uv reads"
   elif [[ -n "$latest" && "$latest" != "$tag" && "$(printf '%s\n%s\n' "$latest" "$tag" | sort -V | sed -n '$p')" == "$latest" ]]; then
     # The tag may be the release a skill came with, and not the newest.
-    echo "   newer    $latest is the newest release on the index uv reads, and this sync is to $tag; \`knowledge-sync.sh latest\` syncs to the newest"
+    echo "   newer    $latest is the newest release this host can take from the index uv reads, and this sync is to $tag; \`knowledge-sync.sh latest\` syncs to the newest"
   fi
   if [[ -z "$old_version" ]]; then
     pin_added=1
@@ -1475,14 +1490,17 @@ main() {
 
   # Install one release as data: <requirements file> <folder>. --no-build
   # takes wheels only, since a build runs the release's code; --no-deps keeps
-  # it to one package. uv runs in .lokf/ to use the host's index settings,
-  # and checks the lock's hashes when the entry has them (a --source
-  # folder's has none). With hashes, uv wants every constraint pinned with
-  # ==, and reads the host's constraint-dependencies as constraints, so
-  # where the settings set that key uv runs from a copy of them without it.
-  # The entry is pinned and installed alone, so the constraints add nothing.
+  # it to one package. It is picked for the Python the host allows, so the
+  # machine's own may be older than the release needs. uv runs in .lokf/ to
+  # use the host's index settings, and checks the lock's hashes when the
+  # entry has them (a --source folder's has none). With hashes, uv wants
+  # every constraint pinned with ==, and reads the host's
+  # constraint-dependencies as constraints, so where the settings set that
+  # key uv runs from a copy of them without it. The entry is pinned and
+  # installed alone, so the constraints add nothing.
   fetch() {
-    local hashes=() dir="$proj" f
+    local hashes=() dir="$proj" python f
+    python="$(for_python "$proj/pyproject.toml")"
     grep -q -- '--hash=sha256:' "$1" && hashes=(--require-hashes)
     if [[ ${#hashes[@]} -gt 0 ]] && grep -qE '^[[:space:]]*constraint-dependencies[[:space:]]*=' "$proj/pyproject.toml" "$proj/uv.toml" 2>/dev/null; then
       dir="$work/fetch"
@@ -1501,7 +1519,7 @@ main() {
         ' "$proj/$f" > "$dir/$f"
       done
     fi
-    (cd "$dir" && uv pip install --quiet --no-deps --no-build ${hashes[@]+"${hashes[@]}"} ${from[@]+"${from[@]}"} --target "$2" -r "$1")
+    (cd "$dir" && uv pip install --quiet --no-deps --no-build ${python:+"$python"} ${hashes[@]+"${hashes[@]}"} ${from[@]+"${from[@]}"} --target "$2" -r "$1")
   }
 
   # The release the host pins today, from its current lock, to tell a local
@@ -1533,6 +1551,8 @@ main() {
       die "no release $tag of ktl on the index: publish the release first, then sync (that order is the point)"
     elif grep -qF "ktl was not found" <<< "$said"; then
       die "the index this host's uv settings name has no ktl package, or could not be read; name an index that mirrors PyPI in .lokf/pyproject.toml or uv.toml"
+    elif grep -qE "ktl==$version (requires|depends on) Python" <<< "$(tr -s '[:space:]' ' ' <<< "$said")"; then
+      die "$tag needs a later Python than this host allows: requires-python is $(floor_value "$proj/pyproject.toml") in $pyproject. Sync to \`latest\` first, the newest release this host can take, or raise that line by hand"
     fi
     die "uv could not lock ktl==$version ($(printf '%s' "$said" | tr '\n' ' ' | cut -c1-300)). A private index needs its credential in UV_INDEX_KNOWLEDGE_USERNAME and UV_INDEX_KNOWLEDGE_PASSWORD"
   fi

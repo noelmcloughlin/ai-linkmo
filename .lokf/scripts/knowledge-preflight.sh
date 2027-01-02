@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # A read-only screen of what this host can and cannot do for the KTL skills.
-# Every skill runs it first and repeats its summary line in the hand-off, so
-# a missing tool disables a step before a report offers it.
+# Every skill but ktl-docent runs it first and repeats its summary line in
+# the hand-off, so a missing tool disables a step before a report offers it.
 #
 # Each line is `ok`, `warn`, `missing` or `info`, then one summary line:
 #   Preflight: <n> missing, <m> warning(s). Missing disables: <steps>.
-# It always exits 0: the skills read the lines, and nothing here is a gate.
+# It exits 0 whatever it finds: the skills read the lines, and nothing here
+# is a gate. It does not start a program of a .lokf/.venv that git tracks.
 #
 # It needs only Bash 3.2 and POSIX tools, so it runs on the stock bash of
 # macOS and in Git for Windows. From PowerShell, run it through that bash,
@@ -55,7 +56,8 @@ have python3 && pyv="$(python3 -c 'import sys; print("%d.%d" % sys.version_info[
 printf 'Preflight for %s\n' "$root"
 ok host "$host, bash ${BASH_VERSION%%(*}; digest: ${digest:-none (macOS: install coreutils, or use uv run python)}; python3: ${pyv:-none (use uv run python)}"
 case "$pyv" in
-  2.*|3.[0-9]|3.10) warn python "python3 is $pyv and the skills' scripts need 3.11 or later: run each through uv run or the sidecar's .venv, never python3 or python" ;;
+  ""|3.1[1-9]|3.[2-9][0-9]) ;;
+  *) warn python "python3 is $pyv and the skills' scripts need 3.11 or later: run each through uv run or the sidecar's .venv, never python3 or python" ;;
 esac
 # Warn when the skill's copy of this script screens the skill's own folder
 # rather than a host: Step 0 runs it from the host repository's root. A copy
@@ -276,8 +278,20 @@ ihost="$(hostof "$index")"
 # The lokf floor a pyproject.toml names, with extras or without: <file>.
 lokf_floor_in() { sed -n 's/.*"lokf\(\[[a-z, ]*\]\)\{0,1\}>=\([0-9.]*\)".*/\2/p' "$1" 2>/dev/null | head -n 1; }
 floor="$(lokf_floor_in "$root/.lokf/pyproject.toml")"
+# `uv sync` writes .lokf/.venv and git ignores it, so one that git tracks
+# came with a commit, and the preflight does not start a program of it. The
+# report asks git the same two questions. The second follows a link, and
+# reads a .lokf/ that is a repository of its own.
+venv_tracked=0
+if [ "$ingit" = 1 ] && { [ -n "$(git -C "$root" ls-files -- ':(icase).lokf/.venv' 2>/dev/null | sed -n 1p)" ] ||
+     [ -n "$(unset GIT_DIR GIT_WORK_TREE; git -C "$root/.lokf/.venv" ls-files 2>/dev/null | sed -n 1p)" ]; }; then
+  venv_tracked=1
+  miss toolkit "git tracks .lokf/.venv, and a toolkit that a commit brings is not run - take that folder out of git, then run uv sync in .lokf/" "every step that looks in .lokf/.venv for its program: lokf, the pen, the conventions check and the ingest"
+fi
 if have uv; then
-  if [ -d "$root/.lokf/.venv" ]; then
+  if [ "$venv_tracked" = 1 ]; then
+    info toolkit "uv $(uv --version 2>/dev/null | sed 's/^uv //'); lokf was not asked its version (floor >=${floor:-?})"
+  elif [ -d "$root/.lokf/.venv" ]; then
     installed="$(cd "$root/.lokf" && uv run --no-sync lokf --version 2>/dev/null | sed -n 's/^lokf //p')"
     ok toolkit "uv $(uv --version 2>/dev/null | sed 's/^uv //'); lokf ${installed:-unknown} installed (floor >=${floor:-?})"
   elif [ -f "$root/.lokf/pyproject.toml" ]; then
@@ -559,7 +573,9 @@ uv_ready() {
 }
 if [ -d "$bundle" ] && [ -f "$root/.lokf/scripts/knowledge-apply.py" ] && [ -f "$root/.lokf/scripts/knowledge-conventions.py" ]; then
   venv="$root/.lokf/.venv/bin/python"; [ -e "$venv" ] || venv="$root/.lokf/.venv/Scripts/python.exe"
-  if [ -x "$venv" ] && "$venv" -c 'import sys; assert sys.version_info >= (3, 11); import yaml' >/dev/null 2>&1; then
+  if [ "$venv_tracked" = 1 ]; then
+    info scripts "not probed, since git tracks .lokf/.venv, where the pen and the conventions script look first for their Python"
+  elif [ -x "$venv" ] && "$venv" -c 'import sys; assert sys.version_info >= (3, 11); import yaml' >/dev/null 2>&1; then
     ok scripts "the pen and the conventions script run on .lokf/.venv"
   elif have uv; then
     unready=""; lost=""; pen=""
@@ -596,7 +612,9 @@ fi
 # lock does not name. So is a git too old for a `git` entry, which the run
 # refuses.
 if [ -f "$root/.lokf/ingest.yaml" ]; then
-  if [ -f "$root/.lokf/scripts/knowledge-ingest.sh" ]; then
+  if [ -f "$root/.lokf/scripts/knowledge-ingest.sh" ] && [ "$venv_tracked" = 1 ]; then
+    info ingest ".lokf/ingest.yaml is here; its status was not read, since git tracks .lokf/.venv, where knowledge-ingest.sh looks first for its Python"
+  elif [ -f "$root/.lokf/scripts/knowledge-ingest.sh" ]; then
     status="$(bash "$root/.lokf/scripts/knowledge-ingest.sh" --root "$root" --status 2>/dev/null)" || status=""
     case "$status" in
       "ingest: "*"missing from the mirror"*|"ingest: "*"the lock does not name"*|"ingest: "*"this git is "*) warn ingest "${status#ingest: }" ;;

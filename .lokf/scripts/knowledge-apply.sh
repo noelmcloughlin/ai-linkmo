@@ -26,7 +26,7 @@
 #
 # Usage: knowledge-apply.sh [--dry-run [--diff]] [--keep] [--handoff <file>] [--root <repo-root>] [<patch-file>]
 #        knowledge-apply.sh --format
-#   --dry-run   report every finding and what would be written; write nothing
+#   --dry-run   report every finding and what would be written
 #   --diff      with --dry-run, also print each change as a unified diff
 #   --keep      leave the patch file in place after applying it
 #   --handoff   after applying, write the patch's lines for the reviewer to

@@ -188,8 +188,7 @@ addEventListener("DOMContentLoaded", () => {
   }
 
   // A figure or a diagram opens over the page as large as the window allows, by mouse or keyboard. Escape or
-  // Close puts it away, so the reader never leaves the page, and so does a click on a figure. A figure's link
-  // still names the file, for a new tab.
+  // Close puts it away, and so does a click on a figure. A figure's link still names the file, for a new tab.
   let zoom, view, shown;
   const enlarge = (content, label, tools = null) => {
     if (!zoom) {

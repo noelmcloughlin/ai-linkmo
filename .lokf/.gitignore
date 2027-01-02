@@ -27,7 +27,7 @@ patch.yaml
 .cache/
 
 # The knowledge website before its move to Hugo wrote the domain vocabulary's
-# pages here with gen-doc. They are built, not written.
+# pages here with gen-doc.
 docs/elements/
 
 # knowledge-apply.sh stages the concepts it is about to write here for lokf

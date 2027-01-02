@@ -138,6 +138,9 @@ def build(values: dict[str, str], now: datetime, lock: Path) -> dict:
     if STAMP.match(started):
         record["started_at"] = started
     record["ended_at"] = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+    stamped = values.get("RUN_STAMPED_AT", "")
+    if STAMP.match(stamped):
+        record["stamped_at"] = stamped
     record["commit"] = values.get("RUN_COMMIT", "")
     for field, name in (("work_list", "RUN_WORK_LIST"), ("patch_file", "RUN_PATCH_FILE")):
         if values.get(name):

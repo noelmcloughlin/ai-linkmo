@@ -57,7 +57,7 @@ INDEX_BULLET = re.compile(r"^\* \[([^\]]*)\]\(([^)]+)\) - (.*)$")
 # and exclusion's, and cut a comment beside it.
 GATE_FIELDS = {"id", "by", "at", "revision", "resource"}
 # The keys those gates and knowledge-report.sh find an event under.
-EVENT_KEYS = {"verified", "generated", "revised"}
+EVENT_KEYS = {"verified", "generated", "revised", "refuted"}
 # The fields of a label that knowledge-report.sh reads from one line at the
 # top of the block: a retirement or a draft, the review date, and whether the
 # file is a concept at all.
@@ -70,23 +70,34 @@ RESOURCE_LINE = re.compile(r"([ \t]*(?:- )?)resource:")
 # The lists those line readers read entry by entry, which must stay in block
 # form. A flow form hides each `resource:` from them, so a source that is
 # gone fails no rule 5 and never moves, and coverage counts nothing for it.
-BLOCK_LISTS = {"sources", "exclusions"}
+# A `reason` under `refuted` is free text, and in a flow form a comma or a
+# quote in it can read as the end of the value.
+BLOCK_LISTS = {"sources", "exclusions", "refuted"}
 # What a parser ends a line at and a line reader does not.
 UNSEEN_BREAK = re.compile("[\x85\u2028\u2029]")
+# What the pen writes only as a backslash escape, in any quotes: a byte order
+# mark inside the block, and the last code point. A line reader does not read
+# an escape, so the gates could not read the block the pen leaves.
+ESCAPED_ALWAYS = re.compile("[\ufeff\U0010ffff]")
+# The escapes a `reason` under `refuted` may hold. The gates read the words of
+# a reason, and of a parser's escapes they read these and `\t`. A tab is
+# refused in either spelling: it makes the pen use double quotes, which
+# escape a character above U+FFFF.
+REASON_ESCAPES = '"\\/'
 # Rule 2's one shape for a time: UTC to the second, as `date -u
-# +%Y-%m-%dT%H:%M:%SZ` writes it. In another shape the readers disagree.
-# knowledge-report.sh cannot read a lower-case `t`, which the federation
-# build reads, and no script reads a lower-case `z`. The workspace's stored
-# queries compare times as written, so they put an offset or a fraction out
-# of order. A time no script reads counts as no time, so a person's event
-# spelt that way would confirm every later edit.
+# +%Y-%m-%dT%H:%M:%SZ` writes it. knowledge-report.sh reads an offset, a
+# fraction and a lower-case `t` or `z` too, but a reader that compares
+# strings puts those out of order. A time the report cannot read counts as
+# none, so a person's event spelt that way confirms nothing.
 UTC_TIME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 # What a person's confirmation does not cover, for rule 13. In the
 # frontmatter these are the trust, lifecycle and usage fields, which record
-# who checked what and when rather than what the concept claims. In the body
+# who checked what and when rather than what the concept claims. A `refuted`
+# event is one of them: recording one on a confirmed concept does not count
+# as an edit, so the confirmation stays and the label shows both. In the body
 # they are the open questions and the block KTL Registrar derives from the
 # frontmatter.
-NOT_CLAIMS = {"generated", "verified", "status", "stale_after", "timestamp", "usage_window"}
+NOT_CLAIMS = {"generated", "verified", "refuted", "status", "stale_after", "timestamp", "usage_window"}
 RELATED_START, RELATED_END = "<!-- lokf:related -->", "<!-- /lokf:related -->"
 # A base commit as `--since` may name it: no leading dash, so git never reads
 # it as an option.
@@ -148,6 +159,9 @@ def plain_spellings(fm_text: str) -> list[str]:
     tabbed = next((row for row, line in enumerate(lines) if "\t" in line), None)
     if tabbed is not None:
         findings.append(f"a tab at line {tabbed + 2}")
+    escaped = next(((row, found) for row, line in enumerate(lines) if (found := ESCAPED_ALWAYS.search(line))), None)
+    if escaped is not None:
+        findings.append(f"a character that the pen writes only as an escape (U+{ord(escaped[1].group()):04X}) at line {escaped[0] + 2}")
 
     def at(ev) -> str:
         return f"line {ev.start_mark.line + 2}"  # +1 for zero-based, +1 for the opening ---
@@ -213,6 +227,11 @@ def plain_spellings(fm_text: str) -> list[str]:
                     findings.append(f"a value spanning lines inside {event_key} at {at(ev)}")
                 elif (len(stack) == 1 or (len(stack) == 2 and top["kind"] == "seq")) and not (ev.style is None and ev.value in ("", "~", "null", "Null", "NULL")):
                     findings.append(f"a plain value where {event_key} should hold an event at {at(ev)}")
+            if field == "reason" and event_key == "refuted" and ev.style == '"' and ev.start_mark.line == ev.end_mark.line:
+                source = lines[ev.start_mark.line][ev.start_mark.column : ev.end_mark.column]
+                unread = next((found.group() for found in re.finditer(r"\\(.)", source[1:-1]) if found.group(1) not in REASON_ESCAPES), None)
+                if unread:
+                    findings.append(f'an escape in a reason other than \\", \\\\ and \\/ ({unread}) at {at(ev)}')
             if field in GATE_FIELDS or (field in LABEL_FIELDS and len(stack) == 1):
                 source = lines[ev.start_mark.line][ev.start_mark.column : ev.end_mark.column]
                 if ev.style in ("|", ">"):
@@ -269,7 +288,7 @@ def plain_spellings(fm_text: str) -> list[str]:
                 findings.append(f"a comment inside the flow form of {closed['flow_of']} at {at(ev)}")
             # A comment line among the events once ended the block for a line
             # reader, which then never read the event below it. One after
-            # the last event is outside the block and harms nothing.
+            # the last event is outside the block.
             if closed["block_of"]:
                 rows = list(range(closed["row"], min(ev.end_mark.line + 1, len(lines))))
                 while rows and (not lines[rows[-1]].strip() or lines[rows[-1]].lstrip().startswith("#") or rows[-1] >= ev.end_mark.line):
@@ -323,8 +342,8 @@ def find_odd_at(node, where: str) -> list[tuple[str, object]]:
 def utc_time(value) -> bool:
     """A string in rule 2's shape that names a real moment.
 
-    The pattern alone passes 30 February, which the report reads and the
-    build cannot, and 24:00, which only some Pythons read.
+    The pattern alone passes 30 February, which the report and the
+    federation build refuse, and 24:00, which only some Pythons read.
     """
     if not isinstance(value, str) or not UTC_TIME.fullmatch(value):
         return False
@@ -905,6 +924,11 @@ def check_file(
             )
         else:
             findings.append(f"{path}: unquoted timestamp at {where}")
+    #    A `refuted` event with no time is current whatever edit follows, so
+    #    no fix of the concept would end it.
+    for i, event in listed(frontmatter, "refuted"):
+        if "at" not in event:
+            findings.append(f"{path}: refuted[{i}] gives no at - no edit ends a refutation with no time, so write when it was made")
 
     # 3. verified is a list, so a writer appends an event without converting
     #    the field first. It carries at most one process:ktl-librarian event.
@@ -1009,7 +1033,7 @@ def main(argv: list[str]) -> int:
     for path in sorted(bundle.rglob("*")):
         if path.is_symlink() and not hidden(path, bundle):
             findings.append(f"{path}: is a symbolic link - a concept is a file of its own, which the gates can read")
-    # A folder whose name ends in .md is no concept, and is not read.
+    # A folder whose name ends in .md is no concept.
     for path in sorted(bundle.rglob("*.md")):
         if path.is_symlink() or not path.is_file():
             continue
